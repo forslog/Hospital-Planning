@@ -1,0 +1,218 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Arabic', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-pdf: 'Barlow Condensed', 'Oswald', 'Arial Narrow', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html, body {
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  [dir="rtl"] body {
+    font-family: 'Noto Sans Arabic', 'Plus Jakarta Sans', sans-serif;
+    line-height: 1.65;
+  }
+}
+
+.font-pdf {
+  font-family: var(--font-pdf);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Exact Strict A4 Paper Dimensions (21cm x 29.7cm) & 1.27cm (12.7mm) Margins on ALL 4 sides */
+.a4-portrait-sheet {
+  width: 210mm !important;
+  min-width: 210mm !important;
+  max-width: 210mm !important;
+  height: 297mm !important;
+  min-height: 297mm !important;
+  max-height: 297mm !important;
+  padding: 1.27cm !important;
+  padding-left: 1.27cm !important;
+  padding-right: 1.27cm !important;
+  padding-top: 1.27cm !important;
+  padding-bottom: 1.27cm !important;
+  background: #ffffff !important;
+  color: #000000 !important;
+  box-sizing: border-box !important;
+  position: relative !important;
+  overflow: hidden !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+.a4-landscape-sheet {
+  width: 297mm !important;
+  min-width: 297mm !important;
+  max-width: 297mm !important;
+  height: 210mm !important;
+  min-height: 210mm !important;
+  max-height: 210mm !important;
+  padding: 1.27cm !important;
+  padding-left: 1.27cm !important;
+  padding-right: 1.27cm !important;
+  padding-top: 1.27cm !important;
+  padding-bottom: 1.27cm !important;
+  background: #ffffff !important;
+  color: #000000 !important;
+  box-sizing: border-box !important;
+  position: relative !important;
+  overflow: hidden !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Pendant la génération / capture PDF, masque absolument TOUS les boutons et éléments d'interface */
+.is-exporting-pdf button,
+.is-exporting-pdf .no-print,
+.is-exporting-pdf [data-no-print="true"],
+.is-exporting-pdf [role="button"],
+.is-exporting-pdf .table-action-toolbar,
+.is-exporting-pdf .quick-actions-menu {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+@media print {
+  @page {
+    /* Marge zéro à l'imprimante pour que le padding physique strict de 1.27cm définisse les marges */
+    margin: 0 !important;
+    size: auto;
+  }
+
+  html, body {
+    max-width: none !important;
+    overflow: visible !important;
+  }
+
+  /* Neutralise le zoom d'écran et les contraintes de largeur pour un rendu A4 exact */
+  .pdf-print-stage {
+    display: block !important;
+    width: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .pdf-print-zoom {
+    transform: none !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin: 0 auto !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Masque tous les boutons et éléments d'interface lors de l'impression */
+  button,
+  .no-print,
+  [data-no-print="true"],
+  [role="button"],
+  .table-action-toolbar,
+  .quick-actions-menu {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+
+  .print-only-container {
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    transform: none !important;
+    width: 100% !important;
+  }
+
+  .a4-portrait-sheet {
+    width: 210mm !important;
+    min-width: 210mm !important;
+    max-width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    max-height: 297mm !important;
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    border: none !important;
+    /* Conserve la marge physique stricte de 1.27cm à gauche, droite, haut et bas */
+    padding: 1.27cm !important;
+    padding-left: 1.27cm !important;
+    padding-right: 1.27cm !important;
+    padding-top: 1.27cm !important;
+    padding-bottom: 1.27cm !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  .a4-landscape-sheet {
+    width: 297mm !important;
+    min-width: 297mm !important;
+    max-width: 297mm !important;
+    height: 210mm !important;
+    min-height: 210mm !important;
+    max-height: 210mm !important;
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    border: none !important;
+    /* Conserve la marge physique stricte de 1.27cm à gauche, droite, haut et bas */
+    padding: 1.27cm !important;
+    padding-left: 1.27cm !important;
+    padding-right: 1.27cm !important;
+    padding-top: 1.27cm !important;
+    padding-bottom: 1.27cm !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  .a4-portrait-sheet:last-child,
+  .a4-landscape-sheet:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+}
+
+/* Prototype-matching Dark Striped Backdrop */
+.medical-dashboard-bg {
+  background-color: #171824;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.018) 0px,
+    rgba(255, 255, 255, 0.018) 72px,
+    transparent 72px,
+    transparent 144px
+  );
+}
+
