@@ -51,24 +51,44 @@ Ce dépôt contient un pipeline d'automatisation complet `.github/workflows/ci-c
    - Compilation sous environnement Windows natif GitHub Actions.
    - Génération de l'exécutable d'installation autonome `EH_AinElTurck_Plannings_Setup_v1.0.0.exe` via Inno Setup 6.
 
-3. **Déploiement Web Automatique** :
-   - Déploiement direct de l'application web responsive sur GitHub Pages.
+3. **Déploiement Web Automatique (GitHub Pages)** :
+   - Déploiement direct de l'application web responsive sur `https://<votre-nouveau-compte>.github.io/<nom-du-repo>/` (sans nom de compte codé en dur grâce à `base: './'`, `public/.nojekyll` et `public/404.html`).
 
 4. **Publication GitHub Release** :
    - Regroupement des artefacts (APK, AAB, EXE), calcul des sommes de contrôle SHA256 (`SHA256SUMS.txt`), et publication automatique de la Release.
 
 ---
 
-## 🛠️ Instructions pour les Secrets GitHub
+## 🌐 Configuration après Changement de Compte GitHub
+
+1. **Pousser vers le nouveau dépôt GitHub** :
+   ```bash
+   git remote set-url origin https://github.com/<NOUVEAU_COMPTE>/<NOM_DU_REPO>.git
+   git push -u origin main
+   ```
+2. **Activer GitHub Pages sur le nouveau compte** :
+   - Dans le dépôt GitHub : **Settings** > **Pages** > **Build and deployment** > **Source** : sélectionnez **`GitHub Actions`**.
+   - Vérifiez ensuite dans **Settings** > **Actions** > **General** que *Workflow permissions* est bien sur **Read and write permissions**.
+   - Au prochain `push` sur `main` (ou via **Actions > Run workflow**), le job **Deploy Web Page (GitHub Pages)** publiera la page web et affichera son URL directe.
+
+---
+
+## 🛠️ Instructions pour les Secrets GitHub & Supabase
 
 Dans les paramètres de votre dépôt GitHub (**Settings** > **Secrets and variables** > **Actions**) :
 
 | Variable Secrète | Description |
 |---|---|
+| `VITE_SUPABASE_URL` | `https://vjwmocxrqxdybaijhsuo.supabase.co` |
+| `VITE_SUPABASE_ANON_KEY` | Clé publique `anon` ou `publishable key` (`pk_...`) de Supabase |
 | `ANDROID_KEYSTORE_BASE64` | Votre fichier Keystore encodé en base64 (`base64 -w 0 release.jks`) |
 | `KEYSTORE_PASSWORD` | Mot de passe de votre Keystore de production |
 | `KEY_ALIAS` | Alias de la clé de signature (ex: `hospital_key`) |
 | `KEY_PASSWORD` | Mot de passe de la clé de signature |
+| `WINDOWS_CERTIFICATE` | *(Optionnel)* Certificat `.pfx` Windows encodé en base64 |
+| `WINDOWS_CERTIFICATE_PASSWORD` | *(Optionnel)* Mot de passe du certificat `.pfx` |
+
+Le script complet de création des tables Supabase (`hospital_config`, `staff_members`, `staff_leaves`, `objectbox_sync_snapshots`) est disponible dans `supabase/schema.sql`.
 
 ---
 

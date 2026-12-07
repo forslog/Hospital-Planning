@@ -28,6 +28,11 @@ import {
   StaffEntity,
   LeaveTypeItem,
 } from '../db/objectboxEngine';
+import {
+  buildSupabaseSnapshotId,
+  buildSupabaseConfigPayload,
+  buildSupabaseStaffRows,
+} from '../utils/supabaseSyncHelper';
 
 interface SupabaseConfig {
   url: string;
@@ -109,13 +114,25 @@ export const SupabaseSyncPanel: React.FC<{
 
   // Supabase Table Creation SQL Script
   const sqlSchemaScript = useMemo(() => {
+    const tConfig = config.tableNameConfig || 'hospital_config';
+    const tStaff = config.tableNameStaff || 'staff_members';
+    const tSnap = config.tableNameSnapshots || 'objectbox_sync_snapshots';
     return `-- =====================================================================
 -- ÉTABLISSEMENT HOSPITALIER D'AÏN EL TÜRCK — DR. MEDJBER TAMI
 -- SERVICE DE RHUMATOLOGIE — SCRIPT DE CRÉATION DE TABLES SUPABASE (POSTGRESQL)
 -- =====================================================================
 
--- 1. Table de configuration globale des documents et entêtes
-CREATE TABLE IF NOT EXISTS public.${config.tableNameConfig || 'hospital_config'} (
+-- 0. Trigger utilitaire pour mise à jour automatique de updated_at
+CREATE OR REPLACE FUNCTION public.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = timezone('utc'::text, now());
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- 1. Table de configuration globale des documents, entêtes et mois actif
+CREATE TABLE IF NOT EXISTS public.${tConfig} (
     id BIGINT PRIMARY KEY DEFAULT 1,
     republic_header TEXT NOT NULL DEFAULT 'RÉPUBLIQUE ALGÉRIENNE DÉMOCRATIQUE ET POPULAIRE',
     ministry_header TEXT NOT NULL DEFAULT 'MINISTÈRE DE LA SANTÉ, DE LA POPULATION ET DE LA RÉFORME HOSPITALIÈRE',
@@ -132,17 +149,32 @@ CREATE TABLE IF NOT EXISTS public.${config.tableNameConfig || 'hospital_config'}
     leave_types JSONB NOT NULL DEFAULT '[]'::jsonb,
     days_columns JSONB NOT NULL DEFAULT '[]'::jsonb,
     modificatif_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
+    guard_rotation_order JSONB NOT NULL DEFAULT '["A","B","C","D","E"]'::jsonb,
+    column_widths JSONB NOT NULL DEFAULT '{}'::jsonb,
+    document_notes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    table_notes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    nb_notice TEXT NOT NULL DEFAULT '',
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
+ALTER TABLE public.${tConfig}
+    ADD COLUMN IF NOT EXISTS guard_rotation_order JSONB NOT NULL DEFAULT '["A","B","C","D","E"]'::jsonb,
+    ADD COLUMN IF NOT EXISTS column_widths JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS document_notes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS table_notes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS nb_notice TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now());
+
 -- 2. Table du personnel hospitalier (Médecins, Paramédical Jour, Garde 16h, Hygiène 12h)
-CREATE TABLE IF NOT EXISTS public.${config.tableNameStaff || 'staff_members'} (
+CREATE TABLE IF NOT EXISTS public.${tStaff} (
     id BIGINT PRIMARY KEY,
     full_name TEXT NOT NULL,
     category TEXT NOT NULL CHECK (category IN ('medical', 'paramedical_day', 'paramedical_guard', 'hygiene')),
-    role_portrait TEXT NOT NULL,
-    grade_landscape TEXT NOT NULL,
+    role_portrait TEXT NOT NULL DEFAULT '',
+    grade_landscape TEXT NOT NULL DEFAULT '',
     obs_portrait TEXT DEFAULT '',
     horaire_block TEXT NOT NULL DEFAULT '08h-16h',
     team_group TEXT DEFAULT '',
@@ -151,41 +183,99 @@ CREATE TABLE IF NOT EXISTS public.${config.tableNameStaff || 'staff_members'} (
     weekly_schedule JSONB NOT NULL DEFAULT '{}'::jsonb,
     daily_activity JSONB NOT NULL DEFAULT '{}'::jsonb,
     maternity_leave JSONB,
+    leaves JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
--- Index pour requêtes performantes ObjectBox/Supabase
-CREATE INDEX IF NOT EXISTS idx_staff_category ON public.${config.tableNameStaff || 'staff_members'} (category);
-CREATE INDEX IF NOT EXISTS idx_staff_team_group ON public.${config.tableNameStaff || 'staff_members'} (team_group);
-CREATE INDEX IF NOT EXISTS idx_staff_portrait_order ON public.${config.tableNameStaff || 'staff_members'} (portrait_order);
+ALTER TABLE public.${tStaff}
+    ADD COLUMN IF NOT EXISTS leaves JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now());
 
--- 3. Table de synchronisation instantanée d'instantanés complets ObjectBox
-CREATE TABLE IF NOT EXISTS public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'} (
+CREATE INDEX IF NOT EXISTS idx_staff_category ON public.${tStaff} (category);
+CREATE INDEX IF NOT EXISTS idx_staff_team_group ON public.${tStaff} (team_group);
+CREATE INDEX IF NOT EXISTS idx_staff_portrait_order ON public.${tStaff} (portrait_order);
+CREATE INDEX IF NOT EXISTS idx_staff_landscape_order ON public.${tStaff} (landscape_order);
+
+-- 3. Table des congés nominatifs multi-mois & détection de chevauchements
+CREATE TABLE IF NOT EXISTS public.staff_leaves (
+    id TEXT PRIMARY KEY,
+    staff_id BIGINT NOT NULL,
+    staff_name TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'paramedical_guard',
+    leave_code TEXT NOT NULL DEFAULT 'C',
+    leave_label TEXT NOT NULL DEFAULT 'Congé Annuel',
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    duration_days INT NOT NULL DEFAULT 1,
+    is_merged_span BOOLEAN NOT NULL DEFAULT false,
+    dates_text TEXT DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_staff_leaves_staff_id ON public.staff_leaves (staff_id);
+CREATE INDEX IF NOT EXISTS idx_staff_leaves_dates ON public.staff_leaves (start_date, end_date);
+
+-- 4. Table de synchronisation instantanée d'instantanés complets ObjectBox par mois
+CREATE TABLE IF NOT EXISTS public.${tSnap} (
     id TEXT PRIMARY KEY,
     month_name TEXT NOT NULL,
+    is_modificatif BOOLEAN NOT NULL DEFAULT false,
     version INT NOT NULL DEFAULT 7,
+    staff_count INT NOT NULL DEFAULT 0,
     snapshot_data JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
--- 4. Activation de la sécurité au niveau des lignes (Row Level Security - RLS)
-ALTER TABLE public.${config.tableNameConfig || 'hospital_config'} ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.${config.tableNameStaff || 'staff_members'} ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.${tSnap}
+    ADD COLUMN IF NOT EXISTS is_modificatif BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS staff_count INT NOT NULL DEFAULT 0;
 
--- 5. Politiques d'accès ouvertes (lecture/écriture pour les clés anon & authenticated)
+CREATE INDEX IF NOT EXISTS idx_snapshots_month_name ON public.${tSnap} (month_name);
+CREATE INDEX IF NOT EXISTS idx_snapshots_updated_at ON public.${tSnap} (updated_at DESC);
+
+-- 5. Triggers de mise à jour automatique updated_at
+DROP TRIGGER IF EXISTS trg_${tConfig}_updated_at ON public.${tConfig};
+CREATE TRIGGER trg_${tConfig}_updated_at BEFORE UPDATE ON public.${tConfig} FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_${tStaff}_updated_at ON public.${tStaff};
+CREATE TRIGGER trg_${tStaff}_updated_at BEFORE UPDATE ON public.${tStaff} FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_staff_leaves_updated_at ON public.staff_leaves;
+CREATE TRIGGER trg_staff_leaves_updated_at BEFORE UPDATE ON public.staff_leaves FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_${tSnap}_updated_at ON public.${tSnap};
+CREATE TRIGGER trg_${tSnap}_updated_at BEFORE UPDATE ON public.${tSnap} FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- 6. Activation de la sécurité au niveau des lignes (Row Level Security - RLS)
+ALTER TABLE public.${tConfig} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.${tStaff} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.staff_leaves ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.${tSnap} ENABLE ROW LEVEL SECURITY;
+
+-- 7. Politiques d'accès et droits PostgREST (clés anon / publishable & authenticated)
 DO $$
 BEGIN
-    DROP POLICY IF EXISTS "Allow anon all on config" ON public.${config.tableNameConfig || 'hospital_config'};
-    CREATE POLICY "Allow anon all on config" ON public.${config.tableNameConfig || 'hospital_config'} FOR ALL USING (true) WITH CHECK (true);
+    DROP POLICY IF EXISTS "Allow anon all on config" ON public.${tConfig};
+    CREATE POLICY "Allow anon all on config" ON public.${tConfig} FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-    DROP POLICY IF EXISTS "Allow anon all on staff" ON public.${config.tableNameStaff || 'staff_members'};
-    CREATE POLICY "Allow anon all on staff" ON public.${config.tableNameStaff || 'staff_members'} FOR ALL USING (true) WITH CHECK (true);
+    DROP POLICY IF EXISTS "Allow anon all on staff" ON public.${tStaff};
+    CREATE POLICY "Allow anon all on staff" ON public.${tStaff} FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-    DROP POLICY IF EXISTS "Allow anon all on snapshots" ON public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'};
-    CREATE POLICY "Allow anon all on snapshots" ON public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'} FOR ALL USING (true) WITH CHECK (true);
+    DROP POLICY IF EXISTS "Allow anon all on staff_leaves" ON public.staff_leaves;
+    CREATE POLICY "Allow anon all on staff_leaves" ON public.staff_leaves FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+    DROP POLICY IF EXISTS "Allow anon all on snapshots" ON public.${tSnap};
+    CREATE POLICY "Allow anon all on snapshots" ON public.${tSnap} FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 END $$;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.${tConfig} TO anon, authenticated;
+GRANT ALL ON TABLE public.${tStaff} TO anon, authenticated;
+GRANT ALL ON TABLE public.staff_leaves TO anon, authenticated;
+GRANT ALL ON TABLE public.${tSnap} TO anon, authenticated;
 `;
   }, [config.tableNameConfig, config.tableNameStaff, config.tableNameSnapshots]);
 
@@ -328,10 +418,13 @@ ON CONFLICT (id) DO UPDATE SET
     try {
       // 1. Push Snapshot Backup to objectbox_sync_snapshots
       setSyncProgress('Envoi de l\'instantané complet du mois...');
+      const monthName = hospitalConfig.guardMonthName || 'Octobre 2026';
       const snapshotPayload = {
-        id: `snapshot_${hospitalConfig.guardMonthName || 'octobre_2026'}`.toLowerCase().replace(/\s+/g, '_'),
-        month_name: hospitalConfig.guardMonthName || 'Octobre 2026',
+        id: buildSupabaseSnapshotId(monthName, !!hospitalConfig.isModificatif),
+        month_name: monthName,
+        is_modificatif: !!hospitalConfig.isModificatif,
         version: snapshot.version || 7,
+        staff_count: staffList.length,
         snapshot_data: snapshot,
         updated_at: new Date().toISOString(),
       };
@@ -347,24 +440,9 @@ ON CONFLICT (id) DO UPDATE SET
         throw new Error(`Erreur lors de la sauvegarde du snapshot: ${snapRes.status} - ${snapErr}`);
       }
 
-      // 2. Push 34 Staff Members in batch
+      // 2. Push Staff Members in batch
       setSyncProgress(`Envoi des ${staffList.length} membres du personnel...`);
-      const staffRows = staffList.map((s) => ({
-        id: s.id,
-        full_name: s.fullName,
-        category: s.category,
-        role_portrait: s.rolePortrait,
-        grade_landscape: s.gradeLandscape,
-        obs_portrait: s.obsPortrait || '',
-        horaire_block: s.horaireBlock,
-        team_group: s.teamGroup || '',
-        portrait_order: s.portraitOrder,
-        landscape_order: s.landscapeOrder,
-        weekly_schedule: s.weeklySchedule,
-        daily_activity: s.dailyActivity,
-        maternity_leave: s.maternityLeave || null,
-        updated_at: new Date().toISOString(),
-      }));
+      const staffRows = buildSupabaseStaffRows(staffList);
 
       const staffRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameStaff || 'staff_members'}`, {
         method: 'POST',
@@ -379,25 +457,7 @@ ON CONFLICT (id) DO UPDATE SET
 
       // 3. Push Hospital Config singleton
       setSyncProgress('Envoi de la configuration du service...');
-      const configPayload = {
-        id: 1,
-        republic_header: hospitalConfig.republicHeader,
-        ministry_header: hospitalConfig.ministryHeader,
-        hospital_header: hospitalConfig.hospitalHeader,
-        unit_title: hospitalConfig.unitTitle,
-        guard_month_name: hospitalConfig.guardMonthName || 'Octobre 2026',
-        guard_month_offset_days: hospitalConfig.guardMonthOffsetDays || 0,
-        is_modificatif: !!hospitalConfig.isModificatif,
-        city_date_portrait: hospitalConfig.cityDatePortrait,
-        city_date_landscape: hospitalConfig.cityDateLandscape,
-        signatures_portrait: hospitalConfig.signaturesPortrait,
-        signatures_landscape: hospitalConfig.signaturesLandscape,
-        legend_items: hospitalConfig.legendItems,
-        leave_types: hospitalConfig.leaveTypes,
-        days_columns: hospitalConfig.daysColumns,
-        modificatif_overrides: hospitalConfig.modificatifOverrides || {},
-        updated_at: new Date().toISOString(),
-      };
+      const configPayload = buildSupabaseConfigPayload(snapshot);
 
       const configRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameConfig || 'hospital_config'}`, {
         method: 'POST',
@@ -408,6 +468,31 @@ ON CONFLICT (id) DO UPDATE SET
       if (!configRes.ok) {
         const cfgErr = await configRes.text();
         throw new Error(`Erreur lors de l'envoi de la config: ${configRes.status} - ${cfgErr}`);
+      }
+
+      // 4. Push Staff Leaves if any
+      const leaves = hospitalConfig.staffLeaves || [];
+      if (leaves.length > 0) {
+        setSyncProgress(`Envoi des ${leaves.length} congés nominatifs...`);
+        const leaveRows = leaves.map((l) => ({
+          id: l.id,
+          staff_id: l.staffId,
+          staff_name: l.staffName || '',
+          category: l.category || 'paramedical_guard',
+          leave_code: l.leaveCode,
+          leave_label: l.leaveLabel,
+          start_date: l.startDate,
+          end_date: l.endDate,
+          duration_days: l.durationDays,
+          is_merged_span: !!l.isMergedSpan,
+          dates_text: l.datesText || '',
+          updated_at: new Date().toISOString(),
+        }));
+        await fetch(`${cleanUrl}/rest/v1/staff_leaves`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(leaveRows),
+        });
       }
 
       const nowStr = new Date().toLocaleString('fr-FR');
@@ -589,7 +674,7 @@ ON CONFLICT (id) DO UPDATE SET
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-950 text-amber-300 border border-amber-700 font-semibold">
                 <span className="w-2 h-2 rounded-full bg-amber-400" />
-                <span>En attente de configuration d'URL</span>
+                <span>{config.url ? 'Clé API Supabase requise (anon / publishable)' : "En attente de configuration d'URL"}</span>
               </span>
             )}
           </div>
@@ -887,7 +972,7 @@ ON CONFLICT (id) DO UPDATE SET
                   <span>Script SQL pour Supabase SQL Editor</span>
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Copiez et collez ce script dans l'onglet « SQL Editor » de Supabase pour créer instantanément les 3 tables et leurs règles RLS.
+                  Copiez et collez ce script dans l'onglet « SQL Editor » de Supabase pour créer instantanément les 4 tables et leurs règles RLS.
                 </p>
               </div>
 
@@ -1028,7 +1113,7 @@ ON CONFLICT (id) DO UPDATE SET
               </div>
               <h4 className="text-xs font-bold text-white">Exécuter le script SQL</h4>
               <p className="text-[11.5px] text-slate-400 leading-relaxed">
-                Dans Supabase, ouvrez l'onglet <strong>SQL Editor</strong>, collez le contenu du générateur SQL (onglet ci-dessus) et cliquez sur <strong>Run</strong>. Les 3 tables et la sécurité RLS sont créées.
+                Dans Supabase, ouvrez l'onglet <strong>SQL Editor</strong>, collez le contenu du générateur SQL (onglet ci-dessus) et cliquez sur <strong>Run</strong>. Les 4 tables et la sécurité RLS sont créées.
               </p>
             </div>
 

@@ -4,7 +4,7 @@
  * Permet la sauvegarde transparente de tout mois ouvert en local et sur le Cloud Supabase.
  */
 
-import { ObjectBoxDatabaseSnapshot } from '../db/objectboxEngine';
+import { ObjectBoxDatabaseSnapshot, StaffEntity } from '../db/objectboxEngine';
 
 export const STORAGE_KEY_SUPABASE = 'eh_ain_el_turck_supabase_config_v1';
 
@@ -16,6 +16,67 @@ export interface SupabaseConfig {
   tableNameSnapshots: string;
   autoSync: boolean;
   lastSyncedAt: string | null;
+}
+
+export function buildSupabaseSnapshotId(monthName: string, isModificatif = false): string {
+  const normalized = (monthName || 'mois_hospitalier')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const suffix = isModificatif ? '_modif' : '';
+  const base = normalized.endsWith('_modif') || normalized.endsWith('_modificatif') ? normalized : `${normalized}${suffix}`;
+  return `snapshot_${base || 'octobre_2026'}`;
+}
+
+export function buildSupabaseConfigPayload(snapshot: ObjectBoxDatabaseSnapshot) {
+  const cfg = snapshot.config;
+  return {
+    id: 1,
+    republic_header: cfg.republicHeader,
+    ministry_header: cfg.ministryHeader,
+    hospital_header: cfg.hospitalHeader,
+    unit_title: cfg.unitTitle,
+    guard_month_name: cfg.guardMonthName || 'Octobre 2026',
+    guard_month_offset_days: cfg.guardMonthOffsetDays || 0,
+    is_modificatif: !!cfg.isModificatif,
+    city_date_portrait: cfg.cityDatePortrait,
+    city_date_landscape: cfg.cityDateLandscape,
+    signatures_portrait: cfg.signaturesPortrait,
+    signatures_landscape: cfg.signaturesLandscape,
+    legend_items: cfg.legendItems || [],
+    leave_types: cfg.leaveTypes || [],
+    days_columns: cfg.daysColumns || [],
+    modificatif_overrides: cfg.modificatifOverrides || {},
+    guard_rotation_order: cfg.guardRotationOrder || ['A', 'B', 'C', 'D', 'E'],
+    column_widths: cfg.columnWidths || {},
+    document_notes: cfg.documentNotes || [],
+    table_notes: cfg.tableNotes || {},
+    nb_notice: cfg.nbNotice || '',
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export function buildSupabaseStaffRows(staffBox: StaffEntity[]) {
+  const nowIso = new Date().toISOString();
+  return (staffBox || []).map((s) => ({
+    id: s.id,
+    full_name: s.fullName,
+    category: s.category,
+    role_portrait: s.rolePortrait || '',
+    grade_landscape: s.gradeLandscape || '',
+    obs_portrait: s.obsPortrait || '',
+    horaire_block: s.horaireBlock || '08h-16h',
+    team_group: s.teamGroup || '',
+    portrait_order: s.portraitOrder ?? 0,
+    landscape_order: s.landscapeOrder ?? 0,
+    weekly_schedule: s.weeklySchedule || {},
+    daily_activity: s.dailyActivity || {},
+    maternity_leave: s.maternityLeave || null,
+    leaves: s.leaves || [],
+    updated_at: nowIso,
+  }));
 }
 
 export function getSupabaseConfig(): SupabaseConfig {
@@ -77,15 +138,18 @@ export async function syncActiveMonthToSupabase(
     Prefer: 'resolution=merge-duplicates',
   };
 
-  const monthName = snapshot.config.guardMonthName || 'Mois Hospitalier';
+  const monthName = snapshot.config.guardMonthName || 'Octobre 2026';
+  const snapshotId = buildSupabaseSnapshotId(monthName, !!snapshot.config.isModificatif);
 
   try {
-    // 1. Envoyer le snapshot dans la table d'archives/snapshots
+    // 1. Envoyer le snapshot complet dans objectbox_sync_snapshots (clé primaire déterministe par mois)
     const snapPayload = {
-      snapshot_data: snapshot,
-      version: snapshot.version || 7,
+      id: snapshotId,
       month_name: monthName,
+      is_modificatif: !!snapshot.config.isModificatif,
+      version: snapshot.version || 7,
       staff_count: snapshot.staffBox?.length || 0,
+      snapshot_data: snapshot,
       updated_at: new Date().toISOString(),
     };
 
@@ -98,32 +162,61 @@ export async function syncActiveMonthToSupabase(
       }
     );
 
-    // 2. Mettre à jour la configuration courante singleton
-    const configPayload = {
-      id: 1,
-      republic_header: snapshot.config.republicHeader,
-      ministry_header: snapshot.config.ministryHeader,
-      hospital_header: snapshot.config.hospitalHeader,
-      unit_title: snapshot.config.unitTitle,
-      guard_month_name: snapshot.config.guardMonthName || 'Octobre 2026',
-      guard_month_offset_days: snapshot.config.guardMonthOffsetDays || 0,
-      is_modificatif: !!snapshot.config.isModificatif,
-      city_date_portrait: snapshot.config.cityDatePortrait,
-      city_date_landscape: snapshot.config.cityDateLandscape,
-      signatures_portrait: snapshot.config.signaturesPortrait,
-      signatures_landscape: snapshot.config.signaturesLandscape,
-      legend_items: snapshot.config.legendItems,
-      leave_types: snapshot.config.leaveTypes,
-      days_columns: snapshot.config.daysColumns,
-      modificatif_overrides: snapshot.config.modificatifOverrides || {},
-      updated_at: new Date().toISOString(),
-    };
+    if (!snapRes.ok) {
+      const errBody = await snapRes.text();
+      throw new Error(`Snapshots HTTP ${snapRes.status}: ${errBody.slice(0, 180)}`);
+    }
 
-    await fetch(`${cleanUrl}/rest/v1/${cfg.tableNameConfig || 'hospital_config'}`, {
+    // 2. Mettre à jour la configuration courante singleton
+    const configPayload = buildSupabaseConfigPayload(snapshot);
+    const cfgRes = await fetch(`${cleanUrl}/rest/v1/${cfg.tableNameConfig || 'hospital_config'}`, {
       method: 'POST',
       headers,
       body: JSON.stringify(configPayload),
     });
+
+    if (!cfgRes.ok) {
+      const errBody = await cfgRes.text();
+      throw new Error(`Config HTTP ${cfgRes.status}: ${errBody.slice(0, 180)}`);
+    }
+
+    // 3. Synchroniser les agents dans staff_members
+    const staffRows = buildSupabaseStaffRows(snapshot.staffBox || []);
+    if (staffRows.length > 0) {
+      const staffRes = await fetch(`${cleanUrl}/rest/v1/${cfg.tableNameStaff || 'staff_members'}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(staffRows),
+      });
+      if (!staffRes.ok) {
+        const errBody = await staffRes.text();
+        throw new Error(`Staff HTTP ${staffRes.status}: ${errBody.slice(0, 180)}`);
+      }
+    }
+
+    // 4. Synchroniser les congés nominatifs dans staff_leaves si présents
+    const leaves = snapshot.config.staffLeaves || [];
+    if (leaves.length > 0) {
+      const leaveRows = leaves.map((l) => ({
+        id: l.id,
+        staff_id: l.staffId,
+        staff_name: l.staffName || '',
+        category: l.category || 'paramedical_guard',
+        leave_code: l.leaveCode,
+        leave_label: l.leaveLabel,
+        start_date: l.startDate,
+        end_date: l.endDate,
+        duration_days: l.durationDays,
+        is_merged_span: !!l.isMergedSpan,
+        dates_text: l.datesText || '',
+        updated_at: new Date().toISOString(),
+      }));
+      await fetch(`${cleanUrl}/rest/v1/staff_leaves`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(leaveRows),
+      });
+    }
 
     const nowStr = new Date().toLocaleString('fr-FR');
     try {

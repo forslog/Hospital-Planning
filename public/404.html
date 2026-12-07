@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Redirection — E.H. Aïn El Türck</title>
+    <script>
+      // Redirection propre pour GitHub Pages SPA vers la racine du dépôt courant
+      (function () {
+        var pathSegments = window.location.pathname.split('/').filter(Boolean);
+        // Si hébergé sur <user>.github.io/<repo>/..., on redirige vers /<repo>/
+        var target = pathSegments.length > 0 && window.location.hostname.endsWith('github.io')
+          ? '/' + pathSegments[0] + '/'
+          : '/';
+        window.location.replace(target + window.location.search + window.location.hash);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>
