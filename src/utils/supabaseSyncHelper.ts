@@ -6,7 +6,9 @@
 
 import { ObjectBoxDatabaseSnapshot, StaffEntity } from '../db/objectboxEngine';
 
-export const STORAGE_KEY_SUPABASE = 'eh_ain_el_turck_supabase_config_v1';
+export const STORAGE_KEY_SUPABASE = 'eh_ain_el_turck_supabase_config_v2';
+export const DEFAULT_SUPABASE_URL = 'https://yeswhmhlyjzjqcpawxbm.supabase.co';
+export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli';
 
 export interface SupabaseConfig {
   url: string;
@@ -18,6 +20,37 @@ export interface SupabaseConfig {
   lastSyncedAt: string | null;
 }
 
+export function isSecretSupabaseKey(apiKey: string): boolean {
+  const k = (apiKey || '').trim();
+  return k.startsWith('sb_secret_');
+}
+
+export function isJwtKey(apiKey: string): boolean {
+  const k = (apiKey || '').trim();
+  return k.startsWith('eyJ') && k.split('.').length === 3;
+}
+
+/**
+ * Construit les en-têtes PostgREST corrects selon le type de clé Supabase :
+ * - Clés Publishable (`sb_publishable_...`) : utilisent UNIQUEMENT `apikey` (ce ne sont pas des JWT,
+ *   donc ne jamais les mettre dans `Authorization: Bearer`).
+ * - Clés legacy `anon` (`eyJ...`) : utilisent `apikey` + `Authorization: Bearer`.
+ */
+export function buildSupabaseHeaders(
+  apiKey: string,
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  const cleanKey = (apiKey || '').trim();
+  const headers: Record<string, string> = {
+    apikey: cleanKey,
+    ...extra,
+  };
+  if (isJwtKey(cleanKey)) {
+    headers.Authorization = `Bearer ${cleanKey}`;
+  }
+  return headers;
+}
+
 export function buildSupabaseSnapshotId(monthName: string, isModificatif = false): string {
   const normalized = (monthName || 'mois_hospitalier')
     .normalize('NFD')
@@ -26,7 +59,10 @@ export function buildSupabaseSnapshotId(monthName: string, isModificatif = false
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
   const suffix = isModificatif ? '_modif' : '';
-  const base = normalized.endsWith('_modif') || normalized.endsWith('_modificatif') ? normalized : `${normalized}${suffix}`;
+  const base =
+    normalized.endsWith('_modif') || normalized.endsWith('_modificatif')
+      ? normalized
+      : `${normalized}${suffix}`;
   return `snapshot_${base || 'octobre_2026'}`;
 }
 
@@ -80,12 +116,12 @@ export function buildSupabaseStaffRows(staffBox: StaffEntity[]) {
 }
 
 export function getSupabaseConfig(): SupabaseConfig {
-  const envUrl = (import.meta.env?.VITE_SUPABASE_URL as string) || 'https://vjwmocxrqxdybaijhsuo.supabase.co';
+  const envUrl = (import.meta.env?.VITE_SUPABASE_URL as string) || DEFAULT_SUPABASE_URL;
   const envAnon =
     (import.meta.env?.VITE_SUPABASE_ANON_KEY as string) ||
     (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY as string) ||
     (import.meta.env?.VITE_SUPABASE_PUBLISH_KEY as string) ||
-    '';
+    DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SUPABASE);
@@ -111,7 +147,13 @@ export function getSupabaseConfig(): SupabaseConfig {
 
 export function isSupabaseConfigured(): boolean {
   const cfg = getSupabaseConfig();
-  return Boolean(cfg.url && cfg.url.trim() && cfg.anonKey && cfg.anonKey.trim());
+  return Boolean(
+    cfg.url &&
+      cfg.url.trim() &&
+      cfg.anonKey &&
+      cfg.anonKey.trim() &&
+      !isSecretSupabaseKey(cfg.anonKey)
+  );
 }
 
 /**
@@ -130,13 +172,19 @@ export async function syncActiveMonthToSupabase(
     };
   }
 
+  if (isSecretSupabaseKey(cfg.anonKey)) {
+    return {
+      success: false,
+      configured: true,
+      message: 'Clé secrète détectée dans le navigateur : utilisez la clé publique sb_publishable_... ou anon.',
+    };
+  }
+
   const cleanUrl = cfg.url.trim().replace(/\/+$/, '');
-  const headers = {
-    apikey: cfg.anonKey.trim(),
-    Authorization: `Bearer ${cfg.anonKey.trim()}`,
+  const headers = buildSupabaseHeaders(cfg.anonKey, {
     'Content-Type': 'application/json',
     Prefer: 'resolution=merge-duplicates',
-  };
+  });
 
   const monthName = snapshot.config.guardMonthName || 'Octobre 2026';
   const snapshotId = buildSupabaseSnapshotId(monthName, !!snapshot.config.isModificatif);

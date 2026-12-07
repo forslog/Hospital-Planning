@@ -29,56 +29,23 @@ import {
   LeaveTypeItem,
 } from '../db/objectboxEngine';
 import {
+  STORAGE_KEY_SUPABASE,
+  DEFAULT_SUPABASE_URL,
+  DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+  SupabaseConfig,
+  getSupabaseConfig,
+  buildSupabaseHeaders,
   buildSupabaseSnapshotId,
   buildSupabaseConfigPayload,
   buildSupabaseStaffRows,
+  isSecretSupabaseKey,
 } from '../utils/supabaseSyncHelper';
-
-interface SupabaseConfig {
-  url: string;
-  anonKey: string;
-  tableNameConfig: string;
-  tableNameStaff: string;
-  tableNameSnapshots: string;
-  autoSync: boolean;
-  lastSyncedAt: string | null;
-}
-
-const STORAGE_KEY_SUPABASE = 'eh_ain_el_turck_supabase_config_v1';
 
 export const SupabaseSyncPanel: React.FC<{
   onShowToast: (msg: string) => void;
 }> = ({ onShowToast }) => {
-  // State for config
-  const [config, setConfig] = useState<SupabaseConfig>(() => {
-    const envUrl = (import.meta.env?.VITE_SUPABASE_URL as string) || 'https://vjwmocxrqxdybaijhsuo.supabase.co';
-    const envAnon =
-      (import.meta.env?.VITE_SUPABASE_ANON_KEY as string) ||
-      (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY as string) ||
-      (import.meta.env?.VITE_SUPABASE_PUBLISH_KEY as string) ||
-      '';
-
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_SUPABASE);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (!parsed.url && envUrl) parsed.url = envUrl;
-        if (!parsed.anonKey && envAnon) parsed.anonKey = envAnon;
-        return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return {
-      url: envUrl,
-      anonKey: envAnon,
-      tableNameConfig: 'hospital_config',
-      tableNameStaff: 'staff_members',
-      tableNameSnapshots: 'objectbox_sync_snapshots',
-      autoSync: false,
-      lastSyncedAt: null,
-    };
-  });
+  // State for config (source unique depuis supabaseSyncHelper)
+  const [config, setConfig] = useState<SupabaseConfig>(() => getSupabaseConfig());
 
   const [activeSubTab, setActiveSubTab] = useState<'status' | 'sql' | 'sync' | 'guide'>('status');
   const [isTesting, setIsTesting] = useState(false);
@@ -346,12 +313,21 @@ ON CONFLICT (id) DO UPDATE SET
 `;
   }, [staffList, hospitalConfig, config.tableNameConfig, config.tableNameStaff]);
 
-  // Test Supabase Connection via direct PostgREST endpoint
+  // Test Supabase Connection via table query (compatible sb_publishable_ & legacy anon JWT)
   const handleTestConnection = async () => {
     if (!config.url || !config.anonKey) {
       setTestResult({
         success: false,
-        message: 'Veuillez saisir votre URL de projet Supabase et votre clé API (anon key).',
+        message: 'Veuillez saisir votre URL de projet Supabase et votre clé API (sb_publishable_... ou anon key).',
+      });
+      return;
+    }
+
+    if (isSecretSupabaseKey(config.anonKey)) {
+      setTestResult({
+        success: false,
+        message: 'Clé secrète (sb_secret_...) interdite dans le navigateur.',
+        details: 'Utilisez uniquement la clé publique (sb_publishable_... ou anon public).',
       });
       return;
     }
@@ -360,31 +336,44 @@ ON CONFLICT (id) DO UPDATE SET
     setTestResult(null);
 
     const cleanUrl = config.url.trim().replace(/\/+$/, '');
+    const targetTable = config.tableNameConfig || 'hospital_config';
 
     try {
-      // Test basic connectivity to Supabase PostgREST root
-      const response = await fetch(`${cleanUrl}/rest/v1/`, {
+      // Interroger une table réelle (l'endpoint racine /rest/v1/ exige une secret key depuis Supabase 2025+)
+      const response = await fetch(`${cleanUrl}/rest/v1/${targetTable}?select=id&limit=1`, {
         method: 'GET',
-        headers: {
-          apikey: config.anonKey.trim(),
-          Authorization: `Bearer ${config.anonKey.trim()}`,
-        },
+        headers: buildSupabaseHeaders(config.anonKey),
       });
 
       if (response.ok) {
         setTestResult({
           success: true,
-          message: 'Connexion réussie à Supabase ! L\'API REST PostgREST répond parfaitement.',
+          message: `Connexion réussie à Supabase ! La table « ${targetTable} » répond parfaitement.`,
           statusText: `Code HTTP ${response.status} (${response.statusText || 'OK'})`,
         });
         onShowToast('Connexion à Supabase validée avec succès !');
       } else {
         const errorText = await response.text();
-        setTestResult({
-          success: false,
-          message: `L'API Supabase a renvoyé une erreur (Code HTTP ${response.status}). Vérifiez que la clé anon est exacte.`,
-          details: errorText.slice(0, 300),
-        });
+        const isMissingTable =
+          response.status === 404 ||
+          errorText.includes('PGRST205') ||
+          errorText.toLowerCase().includes('could not find the table') ||
+          errorText.toLowerCase().includes('does not exist');
+
+        if (isMissingTable) {
+          setTestResult({
+            success: false,
+            message: `Clé API et URL valides, mais la table « ${targetTable} » n'existe pas encore dans Supabase.`,
+            statusText: `Code HTTP ${response.status} — Exécutez d'abord le script SQL (onglet « Générateur SQL & Tables ») dans Supabase SQL Editor.`,
+            details: errorText.slice(0, 300),
+          });
+        } else {
+          setTestResult({
+            success: false,
+            message: `L'API Supabase a renvoyé une erreur (Code HTTP ${response.status}). Vérifiez l'URL et la clé publique.`,
+            details: errorText.slice(0, 300),
+          });
+        }
       }
     } catch (err: any) {
       setTestResult({
@@ -404,16 +393,19 @@ ON CONFLICT (id) DO UPDATE SET
       return;
     }
 
+    if (isSecretSupabaseKey(config.anonKey)) {
+      onShowToast('Clé secrète interdite dans le navigateur. Utilisez la clé publique sb_publishable_...');
+      return;
+    }
+
     setIsSyncingPush(true);
     setSyncProgress('Préparation du payload ObjectBox...');
 
     const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = {
+    const headers = buildSupabaseHeaders(config.anonKey, {
       'Content-Type': 'application/json',
-      apikey: config.anonKey.trim(),
-      Authorization: `Bearer ${config.anonKey.trim()}`,
       Prefer: 'resolution=merge-duplicates',
-    };
+    });
 
     try {
       // 1. Push Snapshot Backup to objectbox_sync_snapshots
@@ -501,7 +493,12 @@ ON CONFLICT (id) DO UPDATE SET
       onShowToast(`✅ Synchronisation réussie vers Supabase (${staffList.length} agents + configuration) !`);
     } catch (err: any) {
       setSyncProgress(null);
-      alert(`Erreur de synchronisation vers Supabase :\n${err.message}\n\nAvez-vous bien exécuté le script SQL dans Supabase SQL Editor ?`);
+      setTestResult({
+        success: false,
+        message: 'Erreur lors de l\'envoi vers Supabase. Vérifiez que le script SQL a bien été exécuté.',
+        details: err?.message || String(err),
+      });
+      onShowToast(`❌ Échec de l'envoi Supabase : ${err?.message || 'Erreur réseau'}`);
     } finally {
       setIsSyncingPush(false);
     }
@@ -514,14 +511,16 @@ ON CONFLICT (id) DO UPDATE SET
       return;
     }
 
+    if (isSecretSupabaseKey(config.anonKey)) {
+      onShowToast('Clé secrète interdite dans le navigateur. Utilisez la clé publique sb_publishable_...');
+      return;
+    }
+
     setIsSyncingPull(true);
     setSyncProgress('Téléchargement des données distantes depuis Supabase...');
 
     const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = {
-      apikey: config.anonKey.trim(),
-      Authorization: `Bearer ${config.anonKey.trim()}`,
-    };
+    const headers = buildSupabaseHeaders(config.anonKey);
 
     try {
       // 1. Check for full snapshot in objectbox_sync_snapshots
@@ -578,7 +577,12 @@ ON CONFLICT (id) DO UPDATE SET
       throw new Error('Aucune donnée trouvée sur Supabase. Exécutez d\'abord le script SQL ou envoyez les données.');
     } catch (err: any) {
       setSyncProgress(null);
-      alert(`Erreur lors du téléchargement depuis Supabase :\n${err.message}`);
+      setTestResult({
+        success: false,
+        message: 'Erreur lors du téléchargement depuis Supabase.',
+        details: err?.message || String(err),
+      });
+      onShowToast(`❌ Échec du téléchargement Supabase : ${err?.message || 'Erreur'}`);
     } finally {
       setIsSyncingPull(false);
     }
@@ -789,17 +793,17 @@ ON CONFLICT (id) DO UPDATE SET
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Clé API Publique (anon key ou publishable key `pk_...`)
+                    Clé API Publique (`sb_publishable_...` ou `anon key`)
                   </label>
                   <input
                     type="password"
                     value={config.anonKey}
                     onChange={(e) => saveConfig({ anonKey: e.target.value })}
-                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9... ou pk_..."
+                    placeholder="sb_publishable_... ou eyJhbGciOiJIUzI1NiIs..."
                     className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 font-mono focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                   />
                   <span className="text-[11px] text-slate-500 mt-1 block">
-                    Dans Supabase Dashboard &gt; <strong>Project Settings &gt; API</strong> (clé <code>anon public</code>) ou <strong>API Keys</strong> (Publishable Key). C'est la clé publique sécurisée pour le client web.
+                    Dans Supabase Dashboard &gt; <strong>Project Settings &gt; API Keys</strong> (Publishable key <code>sb_publishable_...</code> ou clé <code>anon public</code>).
                   </span>
                 </div>
 
@@ -839,8 +843,8 @@ ON CONFLICT (id) DO UPDATE SET
                   </div>
                 </div>
 
-                <div className="pt-3 flex items-center justify-between border-t border-slate-800">
-                  <div className="flex items-center gap-2">
+                <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleTestConnection}
@@ -848,6 +852,20 @@ ON CONFLICT (id) DO UPDATE SET
                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors disabled:opacity-50"
                     >
                       {isTesting ? 'Vérification...' : 'Tester la Connexion'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveConfig({
+                          url: DEFAULT_SUPABASE_URL,
+                          anonKey: DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+                        });
+                        setTestResult(null);
+                        onShowToast('Configuration Supabase par défaut restaurée.');
+                      }}
+                      className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-700 rounded-xl text-xs font-semibold transition-colors"
+                    >
+                      Restaurer par défaut
                     </button>
                     {config.url && (
                       <button

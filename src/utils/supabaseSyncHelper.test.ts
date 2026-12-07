@@ -4,8 +4,36 @@ import {
   buildSupabaseSnapshotId,
   buildSupabaseConfigPayload,
   buildSupabaseStaffRows,
+  buildSupabaseHeaders,
+  isJwtKey,
+  isSecretSupabaseKey,
+  DEFAULT_SUPABASE_URL,
+  DEFAULT_SUPABASE_PUBLISHABLE_KEY,
 } from './supabaseSyncHelper';
 import { objectBoxStore } from '../db/objectboxEngine';
+
+test('default Supabase URL and publishable key are configured for yeswhmhlyjzjqcpawxbm', () => {
+  assert.equal(DEFAULT_SUPABASE_URL, 'https://yeswhmhlyjzjqcpawxbm.supabase.co');
+  assert.equal(DEFAULT_SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli');
+});
+
+test('buildSupabaseHeaders omits Authorization Bearer for sb_publishable_ keys and includes it for legacy JWT keys', () => {
+  const pubHeaders = buildSupabaseHeaders('sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli', {
+    'Content-Type': 'application/json',
+  });
+  assert.equal(pubHeaders.apikey, 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli');
+  assert.equal(pubHeaders.Authorization, undefined);
+  assert.equal(pubHeaders['Content-Type'], 'application/json');
+
+  const fakeJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.signature';
+  assert.equal(isJwtKey(fakeJwt), true);
+  const jwtHeaders = buildSupabaseHeaders(fakeJwt);
+  assert.equal(jwtHeaders.apikey, fakeJwt);
+  assert.equal(jwtHeaders.Authorization, `Bearer ${fakeJwt}`);
+
+  assert.equal(isSecretSupabaseKey('sb_secret_abc123'), true);
+  assert.equal(isSecretSupabaseKey('sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli'), false);
+});
 
 test('buildSupabaseSnapshotId produces deterministic URL-safe primary keys per month', () => {
   assert.equal(buildSupabaseSnapshotId('Octobre 2026', false), 'snapshot_octobre_2026');

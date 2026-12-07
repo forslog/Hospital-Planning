@@ -79,8 +79,8 @@ Dans les paramètres de votre dépôt GitHub (**Settings** > **Secrets and varia
 
 | Variable Secrète | Description |
 |---|---|
-| `VITE_SUPABASE_URL` | `https://vjwmocxrqxdybaijhsuo.supabase.co` |
-| `VITE_SUPABASE_ANON_KEY` | Clé publique `anon` ou `publishable key` (`pk_...`) de Supabase |
+| `VITE_SUPABASE_URL` | `https://yeswhmhlyjzjqcpawxbm.supabase.co` |
+| `VITE_SUPABASE_ANON_KEY` | Clé publique `sb_publishable_...` ou `anon` de Supabase |
 | `ANDROID_KEYSTORE_BASE64` | Votre fichier Keystore encodé en base64 (`base64 -w 0 release.jks`) |
 | `KEYSTORE_PASSWORD` | Mot de passe de votre Keystore de production |
 | `KEY_ALIAS` | Alias de la clé de signature (ex: `hospital_key`) |

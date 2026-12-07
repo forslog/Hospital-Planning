@@ -2,7 +2,7 @@
 -- ÉTABLISSEMENT HOSPITALIER D'AÏN EL TÜRCK — DR. MEDJBER TAMI
 -- SERVICE DE RHUMATOLOGIE
 -- SCRIPT COMPLET SUPABASE (POSTGRESQL) — SCHÉMA, INDEX, TRIGGERS & RLS
--- Projet cible : vjwmocxrqxdybaijhsuo
+-- Projet cible : yeswhmhlyjzjqcpawxbm
 -- =====================================================================
 -- Instructions :
 -- 1. Ouvrez votre projet dans https://supabase.com/dashboard
