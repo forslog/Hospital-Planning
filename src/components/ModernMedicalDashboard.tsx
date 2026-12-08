@@ -33,6 +33,7 @@ import {
   HospitalDocumentConfig,
   StaffEntity,
   TableColumnWidthSettings,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 
 import avatarChief from '../assets/images/doctor_chief_avatar_1791546807017.jpg';
@@ -102,7 +103,7 @@ export const ModernMedicalDashboard: React.FC<ModernMedicalDashboardProps> = ({
                 {config.hospitalHeader || "Établissement Hospitalier d'Aïn El Türck"}
               </h1>
               <span className="hidden md:inline-flex px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-100/70 text-rose-700 border border-rose-200">
-                {config.guardMonthName || "Octobre 2026"}
+                {config.guardMonthName || getCurrentCalendarMonthLabel()}
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -479,7 +480,7 @@ export const ModernMedicalDashboard: React.FC<ModernMedicalDashboardProps> = ({
                   <div>
                     <div className="text-[9.5px] text-slate-400 font-semibold">Mois</div>
                     <div className="text-[11px] font-bold text-slate-800">
-                      {config.guardMonthName || "Octobre 2026"}
+                      {config.guardMonthName || getCurrentCalendarMonthLabel()}
                     </div>
                   </div>
                   <div>

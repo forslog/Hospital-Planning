@@ -27,6 +27,7 @@ import {
   HospitalDocumentConfig,
   StaffEntity,
   LeaveTypeItem,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 import {
   STORAGE_KEY_SUPABASE,
@@ -275,7 +276,7 @@ INSERT INTO public.${config.tableNameConfig || 'hospital_config'} (
     '${hospitalConfig.ministryHeader.replace(/'/g, "''")}',
     '${hospitalConfig.hospitalHeader.replace(/'/g, "''")}',
     '${hospitalConfig.unitTitle.replace(/'/g, "''")}',
-    '${(hospitalConfig.guardMonthName || 'Octobre 2026').replace(/'/g, "''")}',
+    '${(hospitalConfig.guardMonthName || getCurrentCalendarMonthLabel()).replace(/'/g, "''")}',
     ${hospitalConfig.guardMonthOffsetDays || 0},
     ${hospitalConfig.isModificatif ? 'true' : 'false'},
     '${hospitalConfig.cityDatePortrait.replace(/'/g, "''")}',
@@ -839,7 +840,7 @@ ON CONFLICT (id) DO UPDATE SET
                 <div className="flex justify-between items-center py-1">
                   <span className="text-slate-400">Mois Actuel :</span>
                   <span className="font-bold text-white font-mono">
-                    {hospitalConfig.guardMonthName || 'Octobre 2026'}
+                    {hospitalConfig.guardMonthName || getCurrentCalendarMonthLabel()}
                   </span>
                 </div>
               </div>

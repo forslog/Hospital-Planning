@@ -17,6 +17,7 @@ import {
   getColumnWidths,
   detectGuardTeamLeaveConflicts,
   isStaffOnLeaveOnDay,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 import { EditableText } from './EditableText';
 import { OfficialHospitalStamp, OfficialHospitalQrCode } from './OfficialStampAndQr';
@@ -230,7 +231,7 @@ export const OfficialLandscapeTableUnderbar: React.FC<{
             <div className="mr-1.5">
               <OfficialHospitalQrCode
                 status={validationStatus}
-                monthName={config.guardMonthName || "Mois d'Octobre 2026"}
+                monthName={config.guardMonthName || getCurrentCalendarMonthLabel()}
               />
             </div>
           )}
@@ -496,7 +497,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
           <tr className={`${compactRows ? 'h-[24px]' : 'h-[30px]'} text-[13px] leading-[1.1] bg-[#3D3D3D] text-white font-bold`}>
             <th
               style={{ width: effectiveNameWidth }}
-              className="border border-[#555555] bg-[#3D3D3D] text-white font-bold px-1 whitespace-nowrap text-left pl-1.5"
+              className="border border-[#555555] bg-[#3D3D3D] text-white font-bold px-1 whitespace-nowrap text-center"
             >
               <EditableText
                 value={config.pdf2NameColHeader}
@@ -599,11 +600,11 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                 className={`group ${rowHeightClass} font-medium transition-colors hover:bg-slate-50`}
               >
                   {/* Nom et Prénom */}
-                  <td className="border border-[#CCCCCC] bg-white text-black px-1 text-left relative whitespace-nowrap align-middle">
-                    <div className="flex items-center gap-1">
+                  <td className="border border-[#CCCCCC] bg-white text-black px-1 text-center relative whitespace-nowrap align-middle">
+                    <div className="flex items-center justify-center gap-1">
                       {!readOnly && (
                         <span
-                          className="no-print opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-800 transition-opacity"
+                          className="no-print opacity-0 group-hover:opacity-100 absolute left-0.5 top-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-800 transition-opacity"
                           title="Attrapez pour glisser-déposer"
                         >
                           <GripVertical className="w-3 h-3 inline-block" />
@@ -612,7 +613,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                       <EditableText
                         value={staff.fullName}
                         readOnly={readOnly}
-                        className={`whitespace-nowrap font-semibold tracking-tight block overflow-visible ${
+                        className={`whitespace-nowrap font-semibold tracking-tight block overflow-visible text-center ${
                           compactRows ? 'text-[12px] sm:text-[12.5px]' : 'text-[12.5px] sm:text-[13px]'
                         }`}
                         onChange={(v) => onUpdateStaffField(staff.id, 'fullName', v)}
@@ -980,7 +981,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-1 flex justify-center">
                     <button
                       type="button"
@@ -1014,7 +1015,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                 onOpenMaternityModal={onOpenMaternityModal}
               />
 
-              {!readOnly && chunkIdx === medicalChunks.length - 1 && (
+              {!purePdfMode && !readOnly && chunkIdx === medicalChunks.length - 1 && (
                 <div className="no-print mt-1.5 flex justify-end">
                   <button
                     type="button"
@@ -1126,7 +1127,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-1 flex justify-center">
                     <button
                       type="button"
@@ -1160,7 +1161,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                 onOpenMaternityModal={onOpenMaternityModal}
               />
 
-              {!readOnly && chunkIdx === paramedicalDayChunks.length - 1 && (
+              {!purePdfMode && !readOnly && chunkIdx === paramedicalDayChunks.length - 1 && (
                 <div className="no-print mt-1.5 flex justify-end">
                   <button
                     type="button"
@@ -1273,7 +1274,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-0.5 flex justify-center">
                     <button
                       type="button"
@@ -1309,7 +1310,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                 onOpenMaternityModal={onOpenMaternityModal}
               />
 
-              {!readOnly && chunkIdx === paramedicalGuardChunks.length - 1 && (
+              {!purePdfMode && !readOnly && chunkIdx === paramedicalGuardChunks.length - 1 && (
                 <div className="no-print mt-1.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {onOpenMaternityModal && (
@@ -1451,7 +1452,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-1 flex justify-center">
                     <button
                       type="button"
@@ -1485,7 +1486,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                 onOpenMaternityModal={onOpenMaternityModal}
               />
 
-              {!readOnly && chunkIdx === hygieneChunks.length - 1 && (
+              {!purePdfMode && !readOnly && chunkIdx === hygieneChunks.length - 1 && (
                 <div className="no-print mt-1.5 flex justify-end">
                   <button
                     type="button"

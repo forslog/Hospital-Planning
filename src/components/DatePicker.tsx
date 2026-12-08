@@ -16,6 +16,7 @@ import {
   FRENCH_MONTH_NAMES,
   parseCurrentMonthYear,
   calculateMonthDateOverlap,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 
 export interface DatePickerProps {
@@ -72,7 +73,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   startDate,
   endDate,
   onChange,
-  activePlanningMonth = 'Octobre 2026',
+  activePlanningMonth = getCurrentCalendarMonthLabel(),
   className = '',
   initialMode = 'date_plus_days',
 }) => {

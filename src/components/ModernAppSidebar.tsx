@@ -58,8 +58,8 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
       <div className="flex lg:flex-col items-center gap-3">
         <button
           type="button"
-          onClick={() => onSelectTab('dashboard')}
-          title="Accueil Dashboard Médical"
+          onClick={() => onSelectTab('pdf_direct')}
+          title="Accueil PDF Direct"
           className="group relative w-11 h-11 rounded-full bg-[#27293A] hover:bg-[#303348] border border-white/10 flex items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95"
         >
           {/* Medical Cross with Pink/Salmon Accent matching prototype */}
@@ -76,7 +76,24 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
       {/* Main Navigation Icons */}
       <nav className="flex lg:flex-col items-center gap-2 sm:gap-3">
         
-        {/* 1. Dashboard (Vue d'ensemble prototype) */}
+        {/* 1. Page d'accueil : Vue PDF Seule & Édition Directe */}
+        <button
+          type="button"
+          onClick={() => onSelectTab('pdf_direct')}
+          title="PDF Seul & Édition Directe sur le PDF (Page d'accueil)"
+          className={`relative group w-11 h-11 rounded-full flex items-center justify-center transition-all ${
+            activeTab === 'pdf_direct'
+              ? 'bg-[#FFB3BA] text-[#9F1239] shadow-lg font-bold scale-105'
+              : 'text-slate-400 hover:text-white hover:bg-white/5'
+          }`}
+        >
+          <FileText className="w-5 h-5" />
+          {activeTab === 'pdf_direct' && (
+            <span className="hidden lg:block absolute -right-2 top-1/2 -translate-y-1/2 w-1.5 h-4 bg-[#FF758F] rounded-l-full shadow-sm" />
+          )}
+        </button>
+
+        {/* 2. Dashboard (Vue d'ensemble) */}
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
@@ -93,7 +110,7 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
           )}
         </button>
 
-        {/* 2. Documents & Plannings PDF (A4) */}
+        {/* 3. Documents & Plannings PDF (A4) */}
         <button
           type="button"
           onClick={() => onSelectTab('documents')}
@@ -106,23 +123,6 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
         >
           <FileSpreadsheet className="w-5 h-5" />
           {activeTab === 'documents' && (
-            <span className="hidden lg:block absolute -right-2 top-1/2 -translate-y-1/2 w-1.5 h-4 bg-[#FF758F] rounded-l-full shadow-sm" />
-          )}
-        </button>
-
-        {/* 2b. Vue PDF Seule & Édition Directe */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('pdf_direct')}
-          title="PDF Seul & Édition Directe sur le PDF (Export Total ou Page)"
-          className={`relative group w-11 h-11 rounded-full flex items-center justify-center transition-all ${
-            activeTab === 'pdf_direct'
-              ? 'bg-[#FFB3BA] text-[#9F1239] shadow-lg font-bold scale-105'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <FileText className="w-5 h-5" />
-          {activeTab === 'pdf_direct' && (
             <span className="hidden lg:block absolute -right-2 top-1/2 -translate-y-1/2 w-1.5 h-4 bg-[#FF758F] rounded-l-full shadow-sm" />
           )}
         </button>

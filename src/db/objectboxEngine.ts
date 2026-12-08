@@ -436,16 +436,35 @@ export function buildDaysColumnsForMonth(year: number, monthIndex: number): DayC
 }
 
 /**
- * Extrait l'année et l'index du mois (0..11) à partir d'un libellé comme "Octobre 2026" ou "Novembre 2026 (Modificatif)"
+ * Retourne dynamiquement l'année, l'index de mois (0..11) et le libellé français du mois réel actuel.
+ */
+export function getCurrentCalendarMonth(): { year: number; monthIndex: number; monthLabel: string } {
+  const now = new Date();
+  const year = now.getFullYear();
+  const monthIndex = now.getMonth();
+  return {
+    year,
+    monthIndex,
+    monthLabel: `${FRENCH_MONTH_NAMES[monthIndex]} ${year}`,
+  };
+}
+
+export function getCurrentCalendarMonthLabel(): string {
+  return getCurrentCalendarMonth().monthLabel;
+}
+
+/**
+ * Extrait l'année et l'index du mois (0..11) à partir d'un libellé comme "Décembre 2026" ou "Novembre 2026 (Modificatif)"
  */
 export function parseCurrentMonthYear(guardMonthName?: string): { year: number; monthIndex: number; monthLabel: string } {
-  const name = guardMonthName || 'Octobre 2026';
+  const currentCal = getCurrentCalendarMonth();
+  const name = (guardMonthName || '').trim() || currentCal.monthLabel;
   const yMatch = name.match(/\d{4}/);
-  const year = yMatch ? parseInt(yMatch[0], 10) : 2026;
+  const year = yMatch ? parseInt(yMatch[0], 10) : currentCal.year;
   const foundIdx = FRENCH_MONTH_NAMES.findIndex((m) =>
     name.toLowerCase().includes(m.toLowerCase())
   );
-  const monthIndex = foundIdx !== -1 ? foundIdx : 9; // 9 = Octobre par défaut
+  const monthIndex = foundIdx !== -1 ? foundIdx : currentCal.monthIndex;
   return { year, monthIndex, monthLabel: FRENCH_MONTH_NAMES[monthIndex] };
 }
 
@@ -1563,6 +1582,7 @@ export class ObjectBoxLocalStore {
 
   constructor() {
     this.snapshot = this.loadFromStorage();
+    this.ensureCurrentMonthActive();
   }
 
   private loadFromStorage(): ObjectBoxDatabaseSnapshot {
@@ -1615,7 +1635,7 @@ export class ObjectBoxLocalStore {
             // If currently October 2026, ensure maternity leave is removed for Bakhouche Sarra per official PDF
             if (
               staff.fullName.toLowerCase().includes('bakhouche') &&
-              (parsed.config?.guardMonthName?.includes('Octobre') || !parsed.config?.guardMonthName)
+              parsed.config?.guardMonthName?.includes('Octobre')
             ) {
               delete staff.maternityLeave;
               staff.obsPortrait = '';
@@ -2396,7 +2416,7 @@ export class ObjectBoxLocalStore {
       typeof isModificatifOverride === 'boolean'
         ? isModificatifOverride
         : !!this.snapshot.config.isModificatif;
-    const baseMonthName = this.snapshot.config.guardMonthName || 'Octobre 2026';
+    const baseMonthName = this.snapshot.config.guardMonthName || getCurrentCalendarMonthLabel();
     const finalName =
       customName ||
       (isModif && !baseMonthName.toLowerCase().includes('modificatif')
@@ -2449,7 +2469,7 @@ export class ObjectBoxLocalStore {
    */
   updateActiveMonthInHistorySilently(snap: ObjectBoxDatabaseSnapshot): void {
     if (!snap || !snap.config) return;
-    const baseMonthName = snap.config.guardMonthName || 'Octobre 2026';
+    const baseMonthName = snap.config.guardMonthName || getCurrentCalendarMonthLabel();
     const isModif = !!snap.config.isModificatif;
     const { year, monthIndex } = parseCurrentMonthYear(baseMonthName);
     const id = `month_${year}_${monthIndex}_${isModif ? 'modif' : 'normal'}`;
@@ -2527,6 +2547,22 @@ export class ObjectBoxLocalStore {
       isExisting: false,
       monthName,
       recordId: `month_${year}_${monthIndex}_${isModificatif ? 'modif' : 'normal'}`,
+    };
+  }
+
+  /**
+   * Garantit que le mois affiché correspond toujours au mois calendrier actuel réel.
+   */
+  ensureCurrentMonthActive(): { switched: boolean; monthName: string } {
+    const currentCal = getCurrentCalendarMonth();
+    const loadedCal = parseCurrentMonthYear(this.snapshot.config?.guardMonthName);
+    if (loadedCal.year !== currentCal.year || loadedCal.monthIndex !== currentCal.monthIndex) {
+      const res = this.openOrCreateMonth(currentCal.year, currentCal.monthIndex, false);
+      return { switched: true, monthName: res.monthName };
+    }
+    return {
+      switched: false,
+      monthName: this.snapshot.config?.guardMonthName || currentCal.monthLabel,
     };
   }
 
@@ -2795,7 +2831,17 @@ export class ObjectBoxLocalStore {
     try {
       const parsed = JSON.parse(jsonString) as ObjectBoxDatabaseSnapshot;
       if (parsed && parsed.config && Array.isArray(parsed.staffBox)) {
-        this.snapshot = parsed;
+        this.snapshot = {
+          ...parsed,
+          version: parsed.version || 7,
+          updatedAt: new Date().toISOString(),
+        };
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.snapshot));
+        } catch {
+          // ignore storage quota errors
+        }
+        this.updateActiveMonthInHistorySilently(this.snapshot);
         this.notify();
         return true;
       }
@@ -2809,9 +2855,10 @@ export class ObjectBoxLocalStore {
    * Crée directement le mois suivant (+1 mois) en continuité perpétuelle
    */
   createNextMonth(isModificatif = false): { year: number; monthIndex: number; monthName: string } {
-    const currentName = this.snapshot.config.guardMonthName || 'Octobre 2026';
-    let year = 2026;
-    let monthIdx = 9; // 9 = Octobre
+    const currentCal = getCurrentCalendarMonth();
+    const currentName = this.snapshot.config.guardMonthName || currentCal.monthLabel;
+    let year = currentCal.year;
+    let monthIdx = currentCal.monthIndex;
     const yMatch = currentName.match(/\d{4}/);
     if (yMatch) year = parseInt(yMatch[0], 10);
     const foundIdx = FRENCH_MONTH_NAMES.findIndex((m) =>

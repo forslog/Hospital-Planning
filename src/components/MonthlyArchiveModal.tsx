@@ -14,6 +14,7 @@ import {
 import {
   HospitalDocumentConfig,
   StaffEntity,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 
 export interface MonthlyArchiveRecord {
@@ -54,7 +55,7 @@ export const MonthlyArchiveModal: React.FC<MonthlyArchiveModalProps> = ({
   });
 
   const [archiveName, setArchiveName] = useState(
-    currentConfig.guardMonthName || "Mois d'Octobre 2026"
+    currentConfig.guardMonthName || getCurrentCalendarMonthLabel()
   );
   const [nextMonthInput, setNextMonthInput] = useState("Novembre 2026");
 

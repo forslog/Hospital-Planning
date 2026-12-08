@@ -22,6 +22,7 @@ import {
   MonthHistoryItem,
   HospitalDocumentConfig,
   StaffEntity,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 
 interface MonthHistoryModalProps {
@@ -60,7 +61,7 @@ export const MonthHistoryModal: React.FC<MonthHistoryModalProps> = ({
     }
   }, [isOpen]);
 
-  const activeMonthName = currentConfig.guardMonthName || 'Octobre 2026';
+  const activeMonthName = currentConfig.guardMonthName || getCurrentCalendarMonthLabel();
   const isCurrentModificatif = !!currentConfig.isModificatif;
 
   // Filtered list

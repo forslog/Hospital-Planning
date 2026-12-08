@@ -31,6 +31,7 @@ import {
   FRENCH_MONTH_NAMES,
   parseCurrentMonthYear,
   calculateMonthDateOverlap,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 import { DatePicker } from './DatePicker';
 
@@ -117,7 +118,7 @@ export const StaffLeaveAssignmentModal: React.FC<StaffLeaveAssignmentModalProps>
   }, [currentMonthInfo]);
 
   const daysInCurrentMonth = config.daysColumns?.length || 31;
-  const monthName = config.guardMonthName || 'Octobre 2026';
+  const monthName = config.guardMonthName || getCurrentCalendarMonthLabel();
 
   // Agent selection
   const [categoryFilter, setCategoryFilter] = useState<StaffCategory | 'all'>(initialCategory);

@@ -72,6 +72,7 @@ import {
   getTeamBadgeClass,
   getTeamTheme,
   FRENCH_MONTH_NAMES,
+  getCurrentCalendarMonthLabel,
 } from './db/objectboxEngine';
 import { AnimatePresence } from 'framer-motion';
 import { PortraitPdfSheets } from './components/PortraitPdfSheets';
@@ -103,7 +104,13 @@ import { ModernMedicalDashboard } from './components/ModernMedicalDashboard';
 import { ModernAppSidebar, ActiveTab } from './components/ModernAppSidebar';
 import { StaffLeaveAssignmentModal } from './components/StaffLeaveAssignmentModal';
 import { PdfDirectStudioView } from './components/PdfDirectStudioView';
-import { syncActiveMonthToSupabase } from './utils/supabaseSyncHelper';
+import {
+  syncActiveMonthToSupabase,
+  pullSnapshotFromSupabase,
+  isSupabaseConfigured,
+  getSupabaseConfig,
+  STORAGE_KEY_SUPABASE,
+} from './utils/supabaseSyncHelper';
 
 export default function App() {
   const [locale, setLocale] = useState<SupportedLocale>('fr');
@@ -125,11 +132,133 @@ export default function App() {
     document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
   }, [locale]);
 
+  // Récupération automatique depuis Supabase à chaque ouverture de l'app et mise à jour de la DB locale
+  useEffect(() => {
+    let cancelled = false;
+
+    const syncFromSupabaseOnStartup = async () => {
+      if (!isSupabaseConfigured()) return;
+      const targetMonthLabel = getCurrentCalendarMonthLabel();
+      const result = await pullSnapshotFromSupabase(undefined, undefined, {
+        preferredMonthName: targetMonthLabel,
+      });
+      if (cancelled || !result.success) return;
+
+      let updatedLocal = false;
+
+      if (Array.isArray(result.additionalSnapshots) && result.additionalSnapshots.length > 0) {
+        for (const snap of result.additionalSnapshots) {
+          if (snap?.config && Array.isArray(snap?.staffBox)) {
+            objectBoxStore.updateActiveMonthInHistorySilently(snap);
+          }
+        }
+      }
+
+      if (result.snapshotData) {
+        const ok = objectBoxStore.importJsonSnapshot(JSON.stringify(result.snapshotData));
+        if (ok) updatedLocal = true;
+      } else if (Array.isArray(result.staffRows) && result.staffRows.length > 0) {
+        if (result.configRow) {
+          const r = result.configRow;
+          objectBoxStore.updateConfig({
+            ...(r.republic_header ? { republicHeader: r.republic_header } : {}),
+            ...(r.ministry_header ? { ministryHeader: r.ministry_header } : {}),
+            ...(r.hospital_header ? { hospitalHeader: r.hospital_header } : {}),
+            ...(r.unit_title ? { unitTitle: r.unit_title } : {}),
+            ...(r.guard_month_name ? { guardMonthName: r.guard_month_name } : {}),
+            ...(typeof r.guard_month_offset_days === 'number'
+              ? { guardMonthOffsetDays: r.guard_month_offset_days }
+              : {}),
+            ...(typeof r.is_modificatif === 'boolean' ? { isModificatif: r.is_modificatif } : {}),
+            ...(r.city_date_portrait ? { cityDatePortrait: r.city_date_portrait } : {}),
+            ...(r.city_date_landscape ? { cityDateLandscape: r.city_date_landscape } : {}),
+            ...(r.signatures_portrait ? { signaturesPortrait: r.signatures_portrait } : {}),
+            ...(r.signatures_landscape ? { signaturesLandscape: r.signatures_landscape } : {}),
+            ...(Array.isArray(r.legend_items) && r.legend_items.length > 0
+              ? { legendItems: r.legend_items }
+              : {}),
+            ...(Array.isArray(r.leave_types) && r.leave_types.length > 0
+              ? { leaveTypes: r.leave_types }
+              : {}),
+            ...(Array.isArray(r.days_columns) && r.days_columns.length > 0
+              ? { daysColumns: r.days_columns }
+              : {}),
+            ...(r.modificatif_overrides ? { modificatifOverrides: r.modificatif_overrides } : {}),
+            ...(Array.isArray(r.guard_rotation_order) && r.guard_rotation_order.length > 0
+              ? { guardRotationOrder: r.guard_rotation_order }
+              : {}),
+            ...(r.column_widths ? { columnWidths: r.column_widths } : {}),
+            ...(Array.isArray(r.document_notes) ? { documentNotes: r.document_notes } : {}),
+            ...(r.table_notes ? { tableNotes: r.table_notes } : {}),
+            ...(typeof r.nb_notice === 'string' ? { nbNotice: r.nb_notice } : {}),
+          });
+        }
+        if (Array.isArray(result.leaveRows) && result.leaveRows.length > 0) {
+          objectBoxStore.updateConfig({
+            staffLeaves: result.leaveRows.map((l: any) => ({
+              id: l.id,
+              staffId: l.staff_id,
+              staffName: l.staff_name,
+              category: l.category,
+              leaveCode: l.leave_code,
+              leaveLabel: l.leave_label,
+              startDate: l.start_date,
+              endDate: l.end_date,
+              durationDays: l.duration_days,
+              isMergedSpan: !!l.is_merged_span,
+              datesText: l.dates_text || '',
+            })),
+          });
+        }
+        result.staffRows.forEach((row: any) => {
+          objectBoxStore.putStaff({
+            id: row.id,
+            fullName: row.full_name,
+            category: row.category,
+            rolePortrait: row.role_portrait,
+            gradeLandscape: row.grade_landscape,
+            obsPortrait: row.obs_portrait,
+            horaireBlock: row.horaire_block,
+            teamGroup: row.team_group,
+            portraitOrder: row.portrait_order,
+            landscapeOrder: row.landscape_order,
+            weeklySchedule: row.weekly_schedule,
+            dailyActivity: row.daily_activity,
+            maternityLeave: row.maternity_leave || undefined,
+            leaves: Array.isArray(row.leaves) ? row.leaves : undefined,
+          } as StaffEntity);
+        });
+        updatedLocal = true;
+      }
+
+      if (updatedLocal) {
+        objectBoxStore.ensureCurrentMonthActive();
+        if (result.lastSyncedAt) {
+          try {
+            const supaCfg = getSupabaseConfig();
+            localStorage.setItem(
+              STORAGE_KEY_SUPABASE,
+              JSON.stringify({ ...supaCfg, lastSyncedAt: result.lastSyncedAt })
+            );
+          } catch {
+            // ignore
+          }
+        }
+        showToast(`Base locale mise à jour depuis Supabase (${getCurrentCalendarMonthLabel()})`);
+      }
+    };
+
+    syncFromSupabaseOnStartup();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const config = snapshot.config;
   const staffList = snapshot.staffBox;
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  // Active Tab (Page d'accueil par défaut : onglet PDF seul avec édition directe)
+  const [activeTab, setActiveTab] = useState<ActiveTab>('pdf_direct');
 
   // Documents View State
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait');
@@ -1013,7 +1142,7 @@ class HospitalPdfGenerator {
                     className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors shrink-0 shadow-xs"
                   >
                     <Calendar className="w-3 h-3 text-rose-500" />
-                    <span>{config.guardMonthName || 'Octobre 2026'}</span>
+                    <span>{config.guardMonthName || getCurrentCalendarMonthLabel()}</span>
                   </button>
                 </div>
                 <p className="text-[10.5px] text-slate-400 truncate">
@@ -1026,6 +1155,19 @@ class HospitalPdfGenerator {
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
               {/* Tab Pills */}
               <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pdf_direct')}
+                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                    activeTab === 'pdf_direct'
+                      ? 'bg-white text-slate-900 shadow-sm font-bold'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                  title="Afficher uniquement les PDF avec édition directe et export total ou page par page"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-500" />
+                  <span>PDF Direct</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('dashboard')}
@@ -1049,19 +1191,6 @@ class HospitalPdfGenerator {
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-500" />
                   <span>Tableaux PDF</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('pdf_direct')}
-                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
-                    activeTab === 'pdf_direct'
-                      ? 'bg-white text-slate-900 shadow-sm font-bold'
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                  title="Afficher uniquement les PDF avec édition directe et export total ou page par page"
-                >
-                  <FileText className="w-3.5 h-3.5 text-rose-500" />
-                  <span>PDF Direct</span>
                 </button>
                 <button
                   type="button"
@@ -3002,7 +3131,7 @@ class HospitalPdfGenerator {
       <CreateMonthModal
         isOpen={isCreateMonthModalOpen}
         onClose={() => setIsCreateMonthModalOpen(false)}
-        currentMonthName={config.guardMonthName || 'Octobre 2026'}
+        currentMonthName={config.guardMonthName || getCurrentCalendarMonthLabel()}
         onSelectMonth={(year, monthIndex, isModif) => {
           handleSelectMonth(year, monthIndex, !!isModif);
         }}
@@ -3045,7 +3174,7 @@ class HospitalPdfGenerator {
           </div>
           <div className="flex items-center gap-4">
             <span>Moteur ObjectBox Reactive v1.0.0</span>
-            <span>Mois d'Octobre 2026</span>
+            <span>Mois : {config.guardMonthName || getCurrentCalendarMonthLabel()}</span>
           </div>
         </div>
       </footer>

@@ -4,7 +4,11 @@
  * Permet la sauvegarde transparente de tout mois ouvert en local et sur le Cloud Supabase.
  */
 
-import { ObjectBoxDatabaseSnapshot, StaffEntity } from '../db/objectboxEngine';
+import {
+  ObjectBoxDatabaseSnapshot,
+  StaffEntity,
+  getCurrentCalendarMonthLabel,
+} from '../db/objectboxEngine';
 
 export const STORAGE_KEY_SUPABASE = 'eh_ain_el_turck_supabase_config_v2';
 export const DEFAULT_SUPABASE_URL = 'https://yeswhmhlyjzjqcpawxbm.supabase.co';
@@ -74,7 +78,7 @@ export function buildSupabaseConfigPayload(snapshot: ObjectBoxDatabaseSnapshot) 
     ministry_header: cfg.ministryHeader,
     hospital_header: cfg.hospitalHeader,
     unit_title: cfg.unitTitle,
-    guard_month_name: cfg.guardMonthName || 'Octobre 2026',
+    guard_month_name: cfg.guardMonthName || getCurrentCalendarMonthLabel(),
     guard_month_offset_days: cfg.guardMonthOffsetDays || 0,
     is_modificatif: !!cfg.isModificatif,
     city_date_portrait: cfg.cityDatePortrait,
@@ -163,7 +167,7 @@ export function buildLegacyPlanningConfigPayload(
   snapshot: ObjectBoxDatabaseSnapshot,
   branchId = 1
 ) {
-  const monthName = snapshot.config.guardMonthName || 'Octobre 2026';
+  const monthName = snapshot.config.guardMonthName || getCurrentCalendarMonthLabel();
   const snapshotId = buildSupabaseSnapshotId(monthName, !!snapshot.config.isModificatif);
   const updatedAt = new Date().toISOString();
 
@@ -381,7 +385,7 @@ export async function syncActiveMonthToSupabase(
     Prefer: 'resolution=merge-duplicates',
   });
 
-  const monthName = snapshot.config.guardMonthName || 'Octobre 2026';
+  const monthName = snapshot.config.guardMonthName || getCurrentCalendarMonthLabel();
   const snapshotId = buildSupabaseSnapshotId(monthName, !!snapshot.config.isModificatif);
 
   try {
@@ -527,12 +531,17 @@ export async function syncActiveMonthToSupabase(
 
 export async function pullSnapshotFromSupabase(
   cfgOverride?: SupabaseConfig,
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  options?: { preferredMonthName?: string }
 ): Promise<{
   success: boolean;
   message: string;
   snapshotData?: any;
+  additionalSnapshots?: any[];
   staffRows?: any[];
+  configRow?: any;
+  leaveRows?: any[];
+  matchedPreferredMonth?: boolean;
   lastSyncedAt?: string;
 }> {
   const cfg = cfgOverride || getSupabaseConfig();
@@ -552,23 +561,40 @@ export async function pullSnapshotFromSupabase(
 
   const cleanUrl = cfg.url.trim().replace(/\/+$/, '');
   const headers = buildSupabaseHeaders(cfg.anonKey);
+  const preferredId = options?.preferredMonthName
+    ? buildSupabaseSnapshotId(options.preferredMonthName, false)
+    : null;
+  const preferredModifId = options?.preferredMonthName
+    ? buildSupabaseSnapshotId(options.preferredMonthName, true)
+    : null;
 
   try {
     onProgress?.('Téléchargement des données distantes depuis Supabase...');
-    // 1. Vérifier objectbox_sync_snapshots
-    const snapUrl = `${cleanUrl}/rest/v1/${cfg.tableNameSnapshots || 'objectbox_sync_snapshots'}?select=*&order=updated_at.desc&limit=1`;
+    // 1. Vérifier objectbox_sync_snapshots (récupère les derniers instantanés disponibles)
+    const snapUrl = `${cleanUrl}/rest/v1/${cfg.tableNameSnapshots || 'objectbox_sync_snapshots'}?select=*&order=updated_at.desc&limit=12`;
     const snapRes = await fetch(snapUrl, { headers });
 
     if (snapRes.ok) {
       const snapData = await snapRes.json();
-      if (Array.isArray(snapData) && snapData.length > 0 && snapData[0].snapshot_data) {
-        const nowStr = new Date().toLocaleString('fr-FR');
-        return {
-          success: true,
-          snapshotData: snapData[0].snapshot_data,
-          lastSyncedAt: nowStr,
-          message: '✅ Données distantes Supabase chargées et synchronisées dans ObjectBox !',
-        };
+      if (Array.isArray(snapData) && snapData.length > 0) {
+        const validSnaps = snapData.filter((s: any) => Boolean(s?.snapshot_data));
+        if (validSnaps.length > 0) {
+          const preferredRow = preferredId
+            ? validSnaps.find(
+                (s: any) => s.id === preferredId || s.id === preferredModifId
+              )
+            : undefined;
+          const chosen = preferredRow || validSnaps[0];
+          const nowStr = new Date().toLocaleString('fr-FR');
+          return {
+            success: true,
+            snapshotData: chosen.snapshot_data,
+            additionalSnapshots: validSnaps.map((s: any) => s.snapshot_data),
+            matchedPreferredMonth: Boolean(preferredRow),
+            lastSyncedAt: nowStr,
+            message: '✅ Données distantes Supabase chargées et synchronisées dans ObjectBox !',
+          };
+        }
       }
     }
 
@@ -586,27 +612,59 @@ export async function pullSnapshotFromSupabase(
             return tb - ta;
           });
         if (validRows.length > 0) {
+          const preferredRow = preferredId
+            ? validRows.find(
+                (r: any) =>
+                  r.configuration_key === `web_snapshot:${preferredId}` ||
+                  r.configuration_key === `web_snapshot:${preferredModifId}` ||
+                  r?.payload?.snapshot_id === preferredId
+              )
+            : undefined;
+          const chosen = preferredRow || validRows[0];
           const nowStr = new Date().toLocaleString('fr-FR');
           return {
             success: true,
-            snapshotData: validRows[0].payload.snapshot_data,
+            snapshotData: chosen.payload.snapshot_data,
+            additionalSnapshots: validRows.map((r: any) => r.payload.snapshot_data),
+            matchedPreferredMonth: Boolean(preferredRow),
             lastSyncedAt: nowStr,
-            message: `✅ Instantané « ${validRows[0].name || 'Planning'} » restauré depuis Supabase (planning_configurations) !`,
+            message: `✅ Instantané « ${chosen.name || 'Planning'} » restauré depuis Supabase (planning_configurations) !`,
           };
         }
       }
     }
 
-    // 3. Fallback table staff_members
+    // 3. Fallback tables relationnelles (staff_members, hospital_config, staff_leaves)
     const staffUrl = `${cleanUrl}/rest/v1/${cfg.tableNameStaff || 'staff_members'}?select=*`;
     const staffRes = await fetch(staffUrl, { headers });
     if (staffRes.ok) {
       const staffData = await staffRes.json();
       if (Array.isArray(staffData) && staffData.length > 0) {
+        let configRow: any = undefined;
+        let leaveRows: any[] = [];
+        try {
+          const [cfgRes, leavesRes] = await Promise.all([
+            fetch(`${cleanUrl}/rest/v1/${cfg.tableNameConfig || 'hospital_config'}?select=*&limit=1`, { headers }),
+            fetch(`${cleanUrl}/rest/v1/staff_leaves?select=*`, { headers }),
+          ]);
+          if (cfgRes.ok) {
+            const cfgList = await cfgRes.json();
+            if (Array.isArray(cfgList) && cfgList.length > 0) configRow = cfgList[0];
+          }
+          if (leavesRes.ok) {
+            const lvList = await leavesRes.json();
+            if (Array.isArray(lvList)) leaveRows = lvList;
+          }
+        } catch {
+          // optional relational tables
+        }
+
         const nowStr = new Date().toLocaleString('fr-FR');
         return {
           success: true,
           staffRows: staffData,
+          configRow,
+          leaveRows,
           lastSyncedAt: nowStr,
           message: `✅ ${staffData.length} membres du personnel synchronisés depuis Supabase !`,
         };

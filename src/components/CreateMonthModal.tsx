@@ -14,6 +14,8 @@ import {
   DEFAULT_GUARD_ROTATION_ORDER,
   getTeamBadgeClass,
   objectBoxStore,
+  getCurrentCalendarMonth,
+  parseCurrentMonthYear,
 } from '../db/objectboxEngine';
 
 interface CreateMonthModalProps {
@@ -29,23 +31,28 @@ export const CreateMonthModal: React.FC<CreateMonthModalProps> = ({
   currentMonthName,
   onSelectMonth,
 }) => {
-  // Parse currently active month or default to 2026 / Octobre (9)
-  const initialYear = useMemo(() => {
-    const match = currentMonthName.match(/\d{4}/);
-    return match ? parseInt(match[0], 10) : 2026;
-  }, [currentMonthName]);
+  const currentRealMonth = useMemo(() => getCurrentCalendarMonth(), []);
 
-  const initialMonthIdx = useMemo(() => {
-    const found = FRENCH_MONTH_NAMES.findIndex((m: string) =>
-      currentMonthName.toLowerCase().includes(m.toLowerCase())
-    );
-    return found !== -1 ? found : 9; // 9 = Octobre
-  }, [currentMonthName]);
+  // Parse currently active month or default to real current month
+  const parsedCurrent = useMemo(
+    () => parseCurrentMonthYear(currentMonthName),
+    [currentMonthName]
+  );
+  const initialYear = parsedCurrent.year;
+  const initialMonthIdx = parsedCurrent.monthIndex;
 
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
   const [selectedMonthIdx, setSelectedMonthIdx] = useState<number>(initialMonthIdx);
   const [isModificatif, setIsModificatif] = useState<boolean>(false);
   const [confirmDialog, setConfirmDialog] = useState<'discard' | 'create' | null>(null);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      setSelectedYear(initialYear);
+      setSelectedMonthIdx(initialMonthIdx);
+      setIsModificatif(false);
+    }
+  }, [isOpen, initialYear, initialMonthIdx]);
 
   const isDirty = useMemo(() => {
     return selectedYear !== initialYear || selectedMonthIdx !== initialMonthIdx || isModificatif;
@@ -150,25 +157,27 @@ export const CreateMonthModal: React.FC<CreateMonthModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedYear(2026);
-                  setSelectedMonthIdx(9);
+                  setSelectedYear(currentRealMonth.year);
+                  setSelectedMonthIdx(currentRealMonth.monthIndex);
                 }}
                 className={`p-3 rounded-xl border text-left transition-all ${
-                  selectedYear === 2026 && selectedMonthIdx === 9
+                  selectedYear === currentRealMonth.year &&
+                  selectedMonthIdx === currentRealMonth.monthIndex
                     ? 'border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-500/30'
                     : 'border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50'
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <div className="font-bold text-slate-900 text-xs">
-                    Octobre 2026 (Mois Officiel Actuel)
+                    {currentRealMonth.monthLabel} (Mois Actuel)
                   </div>
-                  {selectedYear === 2026 && selectedMonthIdx === 9 && (
-                    <Check className="w-4 h-4 text-indigo-600" />
-                  )}
+                  {selectedYear === currentRealMonth.year &&
+                    selectedMonthIdx === currentRealMonth.monthIndex && (
+                      <Check className="w-4 h-4 text-indigo-600" />
+                    )}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1">
-                  Recharge ou crée le mois d'Octobre 2026 officiel.
+                  Ouvre ou actualise le planning du mois réel actuel ({currentRealMonth.monthLabel}).
                 </div>
               </button>
 

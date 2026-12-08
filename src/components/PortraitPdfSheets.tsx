@@ -17,6 +17,7 @@ import {
   TableTargetKey,
   cleanNoteText,
   getColumnWidths,
+  getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
 import { EditableText } from './EditableText';
 import { OfficialHospitalStamp, OfficialHospitalQrCode } from './OfficialStampAndQr';
@@ -433,7 +434,7 @@ const OfficialPortraitFooter: React.FC<{
           {showQrCode && (
             <OfficialHospitalQrCode
               status={validationStatus}
-              monthName={config.guardMonthName || "Mois d'Octobre 2026"}
+              monthName={config.guardMonthName || getCurrentCalendarMonthLabel()}
             />
           )}
         </div>
@@ -694,7 +695,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-1.5 flex justify-center">
                     <button
                       type="button"
@@ -718,7 +719,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                     onChange={(v) => onUpdateConfig({ pdf1Page1Subtitle: v })}
                   />
                 </div>
-                {!readOnly && (
+                {!purePdfMode && !readOnly && (
                   <div className="no-print mt-2 flex justify-end gap-2 flex-wrap">
                     {onOpenAddNoteModal && (
                       <button
@@ -754,8 +755,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                       <th
                         key={idx}
                         style={{ width: `${idx === 0 ? p1NameWidth : p1DayWidth}%` }}
-                        className={`border border-[#666666] px-1.5 py-1.5 font-bold whitespace-nowrap ${
-                          idx === 0 ? 'text-left pl-2.5 overflow-visible' : 'text-center overflow-hidden text-ellipsis'
+                        className={`border border-[#666666] px-1.5 py-1.5 font-bold whitespace-nowrap text-center ${
+                          idx === 0 ? 'overflow-visible' : 'overflow-hidden text-ellipsis'
                         }`}
                       >
                         <EditableText
@@ -811,12 +812,12 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         }`}
                       >
                         <td
-                          className={`border border-[#7F7F7F] px-2 py-1 text-[14.5px] sm:text-[15px] font-semibold text-left relative whitespace-nowrap ${rowBgClass}`}
+                          className={`border border-[#7F7F7F] px-2 py-1 text-[14.5px] sm:text-[15px] font-semibold text-center relative whitespace-nowrap ${rowBgClass}`}
                         >
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center justify-center gap-1.5">
                             {!readOnly && (
                               <span
-                                className="no-print opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-800 transition-opacity"
+                                className="no-print opacity-0 group-hover:opacity-100 absolute left-1 top-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-800 transition-opacity"
                                 title="Attrapez pour glisser-déposer"
                               >
                                 <GripVertical className="w-3.5 h-3.5 inline-block" />
@@ -825,7 +826,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             <EditableText
                               value={doc.fullName}
                               readOnly={readOnly}
-                              className="whitespace-nowrap font-semibold tracking-tight block overflow-visible"
+                              className="whitespace-nowrap font-semibold tracking-tight block overflow-visible text-center"
                               onChange={(v) => onUpdateStaffField(doc.id, 'fullName', v)}
                             />
                           </div>
@@ -998,7 +999,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         </span>
                       )}
                     </h2>
-                    {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                    {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                       <div className="no-print mt-1.5 flex justify-center">
                         <button
                           type="button"
@@ -1022,7 +1023,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         onChange={(v) => onUpdateConfig({ pdf1Page2Subtitle: v })}
                       />
                     </div>
-                    {!readOnly && (
+                    {!purePdfMode && !readOnly && (
                       <div className="no-print mt-2 flex justify-end gap-2 flex-wrap">
                         {onOpenAddNoteModal && (
                           <button
@@ -1111,11 +1112,11 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             : 'bg-[#E2EDF8] hover:bg-[#D5E3F2]'
                         }`}
                       >
-                        <td className={`border border-[#7F7F7F] px-2 py-1 relative whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}>
-                          <div className="flex items-center gap-1.5">
+                        <td className={`border border-[#7F7F7F] px-2 py-1 text-center relative whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}>
+                          <div className="flex items-center justify-center gap-1.5">
                             {!readOnly && (
                               <span
-                                className="no-print opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-800 transition-opacity"
+                                className="no-print opacity-0 group-hover:opacity-100 absolute left-1 top-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-800 transition-opacity"
                                 title="Attrapez pour glisser-déposer"
                               >
                                 <GripVertical className="w-3.5 h-3.5 inline-block" />
@@ -1124,7 +1125,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             <EditableText
                               value={doc.fullName}
                               readOnly={readOnly}
-                              className="whitespace-nowrap"
+                              className="whitespace-nowrap text-center"
                               onChange={(v) => onUpdateStaffField(doc.id, 'fullName', v)}
                             />
                           </div>
@@ -1267,7 +1268,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                   </strong>
                 )}
               </h2>
-              {!readOnly && onToggleTableModificatif && (
+              {!purePdfMode && !readOnly && onToggleTableModificatif && (
                 <div className="no-print mt-1 flex justify-center">
                   <button
                     type="button"
@@ -1286,7 +1287,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
               )}
             </div>
 
-            {!readOnly && (
+            {!purePdfMode && !readOnly && (
               <div className="no-print mb-2 flex items-center justify-end gap-2 text-xs flex-wrap">
                 {onOpenAddNoteModal && (
                   <button
@@ -1452,13 +1453,13 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         )}
                       </td>
                     )}
-                    <td className={`border border-black px-1.5 py-[1px] font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
+                    <td className={`border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
                       idx === paramedicalDay.length - 1 ? 'border-b border-black' : ''
                     }`}>
                       <EditableText
                         value={staff.fullName}
                         readOnly={readOnly}
-                        className="whitespace-nowrap"
+                        className="whitespace-nowrap text-center"
                         onChange={(v) => onUpdateStaffField(staff.id, 'fullName', v)}
                       />
                       {!readOnly && (
@@ -1581,13 +1582,13 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                           key={member.id}
                           className="group h-[19px] leading-tight hover:bg-amber-50/40"
                         >
-                          <td className={`border border-black px-1.5 py-[1px] font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
+                          <td className={`border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
                             isVeryLast16hRow ? 'border-b border-black' : ''
                           }`}>
                             <EditableText
                               value={member.fullName}
                               readOnly={readOnly}
-                              className="whitespace-nowrap"
+                              className="whitespace-nowrap text-center"
                               onChange={(v) => onUpdateStaffField(member.id, 'fullName', v)}
                             />
                             {!readOnly && (
@@ -1663,13 +1664,13 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         )}
                       </td>
                     )}
-                    <td className={`border border-black px-1.5 py-[1px] font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
+                    <td className={`border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
                       idx === hygieneStaff.length - 1 ? 'border-b border-black' : ''
                     }`}>
                       <EditableText
                         value={staff.fullName}
                         readOnly={readOnly}
-                        className="whitespace-nowrap"
+                        className="whitespace-nowrap text-center"
                         onChange={(v) => onUpdateStaffField(staff.id, 'fullName', v)}
                       />
                       {!readOnly && (
