@@ -2,7 +2,7 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 
 export interface DirectPdfExportOptions {
-  orientation: 'portrait' | 'landscape';
+  orientation: 'portrait' | 'landscape' | 'mixed';
   filename?: string;
   onProgress?: (current: number, total: number) => void;
   targetSheetId?: string;
@@ -62,7 +62,6 @@ export async function exportDirectPdf({
   targetSheetIndices,
   customElements,
 }: DirectPdfExportOptions): Promise<void> {
-  const isLandscape = orientation === 'landscape';
   let elements: HTMLElement[] = [];
 
   if (customElements && customElements.length > 0) {
@@ -83,7 +82,12 @@ export async function exportDirectPdf({
       }
     }
   } else {
-    const selector = isLandscape ? '.a4-landscape-sheet' : '.a4-portrait-sheet';
+    const selector =
+      orientation === 'mixed'
+        ? '.a4-portrait-sheet, .a4-landscape-sheet'
+        : orientation === 'landscape'
+        ? '.a4-landscape-sheet'
+        : '.a4-portrait-sheet';
     elements = Array.from(document.querySelectorAll<HTMLElement>(selector));
     if (targetSheetIndices && targetSheetIndices.length > 0) {
       elements = targetSheetIndices
@@ -96,15 +100,7 @@ export async function exportDirectPdf({
     throw new Error('Aucune feuille A4 trouvée pour la génération du PDF.');
   }
 
-  const pdf = new jsPDF({
-    orientation: isLandscape ? 'landscape' : 'portrait',
-    unit: 'mm',
-    format: 'a4',
-    compress: true,
-  });
-
-  const pageWidth = isLandscape ? 297 : 210;
-  const pageHeight = isLandscape ? 210 : 297;
+  let pdf: jsPDF | null = null;
 
   // Neutralise le zoom d'écran (transform scale + largeurs contraintes)
   // le temps de la capture : html2canvas échoue sur des ancêtres transformés.
@@ -116,14 +112,12 @@ export async function exportDirectPdf({
     minWidth: el.style.minWidth,
     transition: el.style.transition,
   }));
-  const stageEl = document.querySelector<HTMLElement>('.pdf-print-stage');
-  const stageSnapshot = stageEl
-    ? {
-        el: stageEl,
-        overflowX: stageEl.style.overflowX,
-        justifyContent: stageEl.style.justifyContent,
-      }
-    : null;
+  const stageEls = Array.from(document.querySelectorAll<HTMLElement>('.pdf-print-stage'));
+  const stageSnapshots = stageEls.map((el) => ({
+    el,
+    overflowX: el.style.overflowX,
+    justifyContent: el.style.justifyContent,
+  }));
 
   zoomEls.forEach((el) => {
     el.style.transform = 'none';
@@ -131,10 +125,10 @@ export async function exportDirectPdf({
     el.style.minWidth = '0';
     el.style.transition = 'none';
   });
-  if (stageEl) {
-    stageEl.style.overflowX = 'visible';
-    stageEl.style.justifyContent = 'center';
-  }
+  stageEls.forEach((el) => {
+    el.style.overflowX = 'visible';
+    el.style.justifyContent = 'center';
+  });
 
   // Active le mode strict d'export PDF (masque immédiatement tous les boutons et contrôles)
   document.body.classList.add('is-exporting-pdf');
@@ -147,6 +141,12 @@ export async function exportDirectPdf({
       }
 
       const el = elements[i];
+      const sheetIsLandscape =
+        el.classList.contains('a4-landscape-sheet') ||
+        (orientation === 'landscape' && !el.classList.contains('a4-portrait-sheet'));
+      const sheetOrientation: 'portrait' | 'landscape' = sheetIsLandscape ? 'landscape' : 'portrait';
+      const pageWidth = sheetIsLandscape ? 297 : 210;
+      const pageHeight = sheetIsLandscape ? 210 : 297;
 
       // Capture avec échelle 2 (net), avec repli automatique en échelle 1
       // en cas d'échec de rendu (mémoire/transform).
@@ -160,8 +160,15 @@ export async function exportDirectPdf({
 
       const imgData = canvas.toDataURL('image/jpeg', 0.95);
 
-      if (i > 0) {
-        pdf.addPage('a4', isLandscape ? 'landscape' : 'portrait');
+      if (!pdf) {
+        pdf = new jsPDF({
+          orientation: sheetOrientation,
+          unit: 'mm',
+          format: 'a4',
+          compress: true,
+        });
+      } else {
+        pdf.addPage('a4', sheetOrientation);
       }
 
       pdf.addImage(
@@ -186,11 +193,13 @@ export async function exportDirectPdf({
       el.style.minWidth = minWidth;
       el.style.transition = transition;
     });
-    if (stageSnapshot) {
-      stageSnapshot.el.style.overflowX = stageSnapshot.overflowX;
-      stageSnapshot.el.style.justifyContent = stageSnapshot.justifyContent;
-    }
+    stageSnapshots.forEach(({ el, overflowX, justifyContent }) => {
+      el.style.overflowX = overflowX;
+      el.style.justifyContent = justifyContent;
+    });
   }
 
-  pdf.save(filename);
+  if (pdf) {
+    pdf.save(filename);
+  }
 }

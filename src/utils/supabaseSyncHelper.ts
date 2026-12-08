@@ -115,6 +115,109 @@ export function buildSupabaseStaffRows(staffBox: StaffEntity[]) {
   }));
 }
 
+export function isMissingTableError(status: number, bodyText: string): boolean {
+  const lower = (bodyText || '').toLowerCase();
+  return (
+    status === 404 ||
+    bodyText.includes('PGRST205') ||
+    lower.includes('could not find the table') ||
+    lower.includes('does not exist')
+  );
+}
+
+/**
+ * Génère un UUID v4 déterministe (128 bits) à partir d'une chaîne clé (ex: snapshot_octobre_2026)
+ * afin d'assurer des upserts idempotents dans `planning_configurations.id`.
+ */
+export function buildDeterministicUuid(seed: string): string {
+  const input = seed || 'snapshot_octobre_2026';
+  const hash32 = (str: string, init: number): number => {
+    let h = init >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+  };
+  const p1 = hash32(`a:${input}`, 0x811c9dc5);
+  const p2 = hash32(`b:${input}`, 0x9e3779b9);
+  const p3 = hash32(`c:${input}`, 0x85ebca6b);
+  const p4 = hash32(`d:${input}`, 0xc2b2ae35);
+
+  const hex =
+    p1.toString(16).padStart(8, '0') +
+    p2.toString(16).padStart(8, '0') +
+    p3.toString(16).padStart(8, '0') +
+    p4.toString(16).padStart(8, '0');
+
+  const chars = hex.split('');
+  chars[12] = '4'; // UUID v4 version nibble
+  const variantNibble = (parseInt(chars[16], 16) & 0x3) | 0x8;
+  chars[16] = variantNibble.toString(16);
+
+  const u = chars.join('');
+  return `${u.slice(0, 8)}-${u.slice(8, 12)}-${u.slice(12, 16)}-${u.slice(16, 20)}-${u.slice(20, 32)}`;
+}
+
+export function buildLegacyPlanningConfigPayload(
+  snapshot: ObjectBoxDatabaseSnapshot,
+  branchId = 1
+) {
+  const monthName = snapshot.config.guardMonthName || 'Octobre 2026';
+  const snapshotId = buildSupabaseSnapshotId(monthName, !!snapshot.config.isModificatif);
+  const updatedAt = new Date().toISOString();
+
+  return {
+    id: buildDeterministicUuid(snapshotId),
+    branch_id: branchId,
+    configuration_key: `web_snapshot:${snapshotId}`,
+    version: snapshot.version || 7,
+    name: monthName,
+    team_order_json: JSON.stringify(snapshot.config.guardRotationOrder || ['A', 'B', 'C', 'D', 'E']),
+    cycle_json: JSON.stringify([]),
+    policy: 0,
+    reference_date: null,
+    reference_phase_index: 0,
+    active: true,
+    payload: {
+      kind: 'objectbox_web_snapshot',
+      snapshot_id: snapshotId,
+      month_name: monthName,
+      is_modificatif: !!snapshot.config.isModificatif,
+      staff_count: snapshot.staffBox?.length || 0,
+      updated_at: updatedAt,
+      snapshot_data: snapshot,
+    },
+  };
+}
+
+async function resolveDefaultBranchId(
+  cleanUrl: string,
+  apiKey: string
+): Promise<number> {
+  try {
+    const res = await fetch(`${cleanUrl}/rest/v1/branches?select=id,branch_nom&order=id.asc`, {
+      method: 'GET',
+      headers: buildSupabaseHeaders(apiKey),
+    });
+    if (res.ok) {
+      const branches = await res.json();
+      if (Array.isArray(branches) && branches.length > 0) {
+        const rhumato = branches.find(
+          (b: any) =>
+            typeof b?.branch_nom === 'string' &&
+            b.branch_nom.toLowerCase().includes('rhumat')
+        );
+        if (rhumato && typeof rhumato.id === 'number') return rhumato.id;
+        if (typeof branches[0]?.id === 'number') return branches[0].id;
+      }
+    }
+  } catch {
+    // ignore and fallback
+  }
+  return 1;
+}
+
 export function getSupabaseConfig(): SupabaseConfig {
   const envUrl = (import.meta.env?.VITE_SUPABASE_URL as string) || DEFAULT_SUPABASE_URL;
   const envAnon =
@@ -156,14 +259,106 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
+export async function testSupabaseConnection(cfgOverride?: SupabaseConfig): Promise<{
+  success: boolean;
+  message: string;
+  statusText?: string;
+  details?: string;
+  schemaMode?: 'dedicated' | 'existing_hospital_schema';
+}> {
+  const cfg = cfgOverride || getSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) {
+    return {
+      success: false,
+      message: 'Veuillez saisir votre URL de projet Supabase et votre clé API (sb_publishable_... ou anon key).',
+    };
+  }
+
+  if (isSecretSupabaseKey(cfg.anonKey)) {
+    return {
+      success: false,
+      message: 'Clé secrète (sb_secret_...) interdite dans le navigateur.',
+      details: 'Utilisez uniquement la clé publique (sb_publishable_... ou anon public).',
+    };
+  }
+
+  const cleanUrl = cfg.url.trim().replace(/\/+$/, '');
+  const targetTable = cfg.tableNameConfig || 'hospital_config';
+
+  try {
+    const response = await fetch(`${cleanUrl}/rest/v1/${targetTable}?select=id&limit=1`, {
+      method: 'GET',
+      headers: buildSupabaseHeaders(cfg.anonKey),
+    });
+
+    if (response.ok) {
+      return {
+        success: true,
+        schemaMode: 'dedicated',
+        message: `Connexion réussie à Supabase ! La table « ${targetTable} » répond parfaitement.`,
+        statusText: `Code HTTP ${response.status} (${response.statusText || 'OK'})`,
+      };
+    }
+
+    const errorText = await response.text();
+    if (isMissingTableError(response.status, errorText)) {
+      // Vérifier si le schéma existant Hospital-Planning (planning_configurations / staffs) est présent
+      const legacyRes = await fetch(
+        `${cleanUrl}/rest/v1/planning_configurations?select=id&limit=1`,
+        {
+          method: 'GET',
+          headers: buildSupabaseHeaders(cfg.anonKey),
+        }
+      );
+
+      if (legacyRes.ok) {
+        return {
+          success: true,
+          schemaMode: 'existing_hospital_schema',
+          message:
+            'Connexion réussie à Supabase ! Schéma existant détecté (« planning_configurations » & « staffs ») — synchronisation prête automatiquement.',
+          statusText: `Code HTTP ${legacyRes.status} — Mode compatibilité schéma existant actif`,
+        };
+      }
+
+      return {
+        success: false,
+        message: `Clé API et URL valides, mais la table « ${targetTable} » n'existe pas encore dans Supabase.`,
+        statusText: `Code HTTP ${response.status} — Exécutez d'abord le script SQL (onglet « Générateur SQL & Tables ») dans Supabase SQL Editor.`,
+        details: errorText.slice(0, 300),
+      };
+    }
+
+    return {
+      success: false,
+      message: `L'API Supabase a renvoyé une erreur (Code HTTP ${response.status}). Vérifiez l'URL et la clé publique.`,
+      details: errorText.slice(0, 300),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: "Impossible de joindre le serveur Supabase. Vérifiez l'URL ou l'accès réseau.",
+      details: err?.message || String(err),
+    };
+  }
+}
+
 /**
  * Sauvegarde le snapshot complet du mois actif dans Supabase si la configuration existe.
- * Ne bloque jamais l'application en cas d'échec réseau ou configuration manquante.
+ * Bascule automatiquement sur `planning_configurations` si les tables dédiées ne sont pas encore créées.
  */
 export async function syncActiveMonthToSupabase(
-  snapshot: ObjectBoxDatabaseSnapshot
-): Promise<{ success: boolean; message: string; configured: boolean }> {
-  const cfg = getSupabaseConfig();
+  snapshot: ObjectBoxDatabaseSnapshot,
+  cfgOverride?: SupabaseConfig,
+  onProgress?: (msg: string) => void
+): Promise<{
+  success: boolean;
+  message: string;
+  configured: boolean;
+  lastSyncedAt?: string;
+  schemaMode?: 'dedicated' | 'existing_hospital_schema';
+}> {
+  const cfg = cfgOverride || getSupabaseConfig();
   if (!cfg.url || !cfg.anonKey) {
     return {
       success: true,
@@ -190,7 +385,7 @@ export async function syncActiveMonthToSupabase(
   const snapshotId = buildSupabaseSnapshotId(monthName, !!snapshot.config.isModificatif);
 
   try {
-    // 1. Envoyer le snapshot complet dans objectbox_sync_snapshots (clé primaire déterministe par mois)
+    onProgress?.("Envoi de l'instantané complet du mois...");
     const snapPayload = {
       id: snapshotId,
       month_name: monthName,
@@ -212,10 +407,47 @@ export async function syncActiveMonthToSupabase(
 
     if (!snapRes.ok) {
       const errBody = await snapRes.text();
+
+      // Si les tables dédiées (objectbox_sync_snapshots, etc.) n'existent pas,
+      // utiliser automatiquement la table `planning_configurations` du schéma Supabase existant
+      if (isMissingTableError(snapRes.status, errBody)) {
+        onProgress?.('Schéma Supabase existant détecté — sauvegarde dans planning_configurations...');
+        const branchId = await resolveDefaultBranchId(cleanUrl, cfg.anonKey);
+        const legacyPayload = buildLegacyPlanningConfigPayload(snapshot, branchId);
+        const legacyRes = await fetch(`${cleanUrl}/rest/v1/planning_configurations`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(legacyPayload),
+        });
+
+        if (legacyRes.ok) {
+          const nowStr = new Date().toLocaleString('fr-FR');
+          try {
+            const updatedCfg = { ...cfg, lastSyncedAt: nowStr };
+            localStorage.setItem(STORAGE_KEY_SUPABASE, JSON.stringify(updatedCfg));
+          } catch {
+            // ignore
+          }
+          return {
+            success: true,
+            configured: true,
+            lastSyncedAt: nowStr,
+            schemaMode: 'existing_hospital_schema',
+            message: `✅ « ${monthName} » synchronisé sur Supabase via planning_configurations (${nowStr}) !`,
+          };
+        }
+
+        const legacyErr = await legacyRes.text();
+        throw new Error(
+          `Snapshots HTTP ${snapRes.status} (${errBody.slice(0, 100)}) | Fallback planning_configurations HTTP ${legacyRes.status}: ${legacyErr.slice(0, 140)}`
+        );
+      }
+
       throw new Error(`Snapshots HTTP ${snapRes.status}: ${errBody.slice(0, 180)}`);
     }
 
     // 2. Mettre à jour la configuration courante singleton
+    onProgress?.('Envoi de la configuration du service...');
     const configPayload = buildSupabaseConfigPayload(snapshot);
     const cfgRes = await fetch(`${cleanUrl}/rest/v1/${cfg.tableNameConfig || 'hospital_config'}`, {
       method: 'POST',
@@ -231,6 +463,7 @@ export async function syncActiveMonthToSupabase(
     // 3. Synchroniser les agents dans staff_members
     const staffRows = buildSupabaseStaffRows(snapshot.staffBox || []);
     if (staffRows.length > 0) {
+      onProgress?.(`Envoi des ${staffRows.length} membres du personnel...`);
       const staffRes = await fetch(`${cleanUrl}/rest/v1/${cfg.tableNameStaff || 'staff_members'}`, {
         method: 'POST',
         headers,
@@ -245,6 +478,7 @@ export async function syncActiveMonthToSupabase(
     // 4. Synchroniser les congés nominatifs dans staff_leaves si présents
     const leaves = snapshot.config.staffLeaves || [];
     if (leaves.length > 0) {
+      onProgress?.(`Envoi des ${leaves.length} congés nominatifs...`);
       const leaveRows = leaves.map((l) => ({
         id: l.id,
         staff_id: l.staffId,
@@ -277,6 +511,8 @@ export async function syncActiveMonthToSupabase(
     return {
       success: true,
       configured: true,
+      lastSyncedAt: nowStr,
+      schemaMode: 'dedicated',
       message: `✅ « ${monthName} » sauvegardé localement et synchronisé sur Supabase (${nowStr}) !`,
     };
   } catch (err: any) {
@@ -285,6 +521,107 @@ export async function syncActiveMonthToSupabase(
       success: false,
       configured: true,
       message: `Sauvegardé localement. Avertissement Supabase : ${err.message || 'Problème de connexion'}`,
+    };
+  }
+}
+
+export async function pullSnapshotFromSupabase(
+  cfgOverride?: SupabaseConfig,
+  onProgress?: (msg: string) => void
+): Promise<{
+  success: boolean;
+  message: string;
+  snapshotData?: any;
+  staffRows?: any[];
+  lastSyncedAt?: string;
+}> {
+  const cfg = cfgOverride || getSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) {
+    return {
+      success: false,
+      message: "Veuillez configurer l'URL et la clé Supabase avant la synchronisation.",
+    };
+  }
+
+  if (isSecretSupabaseKey(cfg.anonKey)) {
+    return {
+      success: false,
+      message: 'Clé secrète interdite dans le navigateur. Utilisez la clé publique sb_publishable_...',
+    };
+  }
+
+  const cleanUrl = cfg.url.trim().replace(/\/+$/, '');
+  const headers = buildSupabaseHeaders(cfg.anonKey);
+
+  try {
+    onProgress?.('Téléchargement des données distantes depuis Supabase...');
+    // 1. Vérifier objectbox_sync_snapshots
+    const snapUrl = `${cleanUrl}/rest/v1/${cfg.tableNameSnapshots || 'objectbox_sync_snapshots'}?select=*&order=updated_at.desc&limit=1`;
+    const snapRes = await fetch(snapUrl, { headers });
+
+    if (snapRes.ok) {
+      const snapData = await snapRes.json();
+      if (Array.isArray(snapData) && snapData.length > 0 && snapData[0].snapshot_data) {
+        const nowStr = new Date().toLocaleString('fr-FR');
+        return {
+          success: true,
+          snapshotData: snapData[0].snapshot_data,
+          lastSyncedAt: nowStr,
+          message: '✅ Données distantes Supabase chargées et synchronisées dans ObjectBox !',
+        };
+      }
+    }
+
+    // 2. Vérifier les instantanés stockés dans le schéma existant `planning_configurations`
+    const legacySnapUrl = `${cleanUrl}/rest/v1/planning_configurations?configuration_key=like.web_snapshot:*&select=*`;
+    const legacySnapRes = await fetch(legacySnapUrl, { headers });
+    if (legacySnapRes.ok) {
+      const rows = await legacySnapRes.json();
+      if (Array.isArray(rows) && rows.length > 0) {
+        const validRows = rows
+          .filter((r: any) => r?.payload?.kind === 'objectbox_web_snapshot' && r?.payload?.snapshot_data)
+          .sort((a: any, b: any) => {
+            const ta = Date.parse(a?.payload?.updated_at || '') || 0;
+            const tb = Date.parse(b?.payload?.updated_at || '') || 0;
+            return tb - ta;
+          });
+        if (validRows.length > 0) {
+          const nowStr = new Date().toLocaleString('fr-FR');
+          return {
+            success: true,
+            snapshotData: validRows[0].payload.snapshot_data,
+            lastSyncedAt: nowStr,
+            message: `✅ Instantané « ${validRows[0].name || 'Planning'} » restauré depuis Supabase (planning_configurations) !`,
+          };
+        }
+      }
+    }
+
+    // 3. Fallback table staff_members
+    const staffUrl = `${cleanUrl}/rest/v1/${cfg.tableNameStaff || 'staff_members'}?select=*`;
+    const staffRes = await fetch(staffUrl, { headers });
+    if (staffRes.ok) {
+      const staffData = await staffRes.json();
+      if (Array.isArray(staffData) && staffData.length > 0) {
+        const nowStr = new Date().toLocaleString('fr-FR');
+        return {
+          success: true,
+          staffRows: staffData,
+          lastSyncedAt: nowStr,
+          message: `✅ ${staffData.length} membres du personnel synchronisés depuis Supabase !`,
+        };
+      }
+    }
+
+    return {
+      success: false,
+      message:
+        "Aucun instantané web trouvé sur Supabase pour le moment. Cliquez d'abord sur « Envoyer vers Supabase » pour enregistrer ce mois.",
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || 'Erreur réseau lors du téléchargement depuis Supabase.',
     };
   }
 }

@@ -34,11 +34,10 @@ import {
   DEFAULT_SUPABASE_PUBLISHABLE_KEY,
   SupabaseConfig,
   getSupabaseConfig,
-  buildSupabaseHeaders,
-  buildSupabaseSnapshotId,
-  buildSupabaseConfigPayload,
-  buildSupabaseStaffRows,
   isSecretSupabaseKey,
+  testSupabaseConnection,
+  syncActiveMonthToSupabase,
+  pullSnapshotFromSupabase,
 } from '../utils/supabaseSyncHelper';
 
 export const SupabaseSyncPanel: React.FC<{
@@ -313,83 +312,30 @@ ON CONFLICT (id) DO UPDATE SET
 `;
   }, [staffList, hospitalConfig, config.tableNameConfig, config.tableNameStaff]);
 
-  // Test Supabase Connection via table query (compatible sb_publishable_ & legacy anon JWT)
+  // Test Supabase Connection (auto-détecte le schéma dédié OU le schéma Hospital-Planning existant)
   const handleTestConnection = async () => {
-    if (!config.url || !config.anonKey) {
-      setTestResult({
-        success: false,
-        message: 'Veuillez saisir votre URL de projet Supabase et votre clé API (sb_publishable_... ou anon key).',
-      });
-      return;
-    }
-
-    if (isSecretSupabaseKey(config.anonKey)) {
-      setTestResult({
-        success: false,
-        message: 'Clé secrète (sb_secret_...) interdite dans le navigateur.',
-        details: 'Utilisez uniquement la clé publique (sb_publishable_... ou anon public).',
-      });
-      return;
-    }
-
     setIsTesting(true);
     setTestResult(null);
-
-    const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const targetTable = config.tableNameConfig || 'hospital_config';
-
     try {
-      // Interroger une table réelle (l'endpoint racine /rest/v1/ exige une secret key depuis Supabase 2025+)
-      const response = await fetch(`${cleanUrl}/rest/v1/${targetTable}?select=id&limit=1`, {
-        method: 'GET',
-        headers: buildSupabaseHeaders(config.anonKey),
-      });
-
-      if (response.ok) {
-        setTestResult({
-          success: true,
-          message: `Connexion réussie à Supabase ! La table « ${targetTable} » répond parfaitement.`,
-          statusText: `Code HTTP ${response.status} (${response.statusText || 'OK'})`,
-        });
-        onShowToast('Connexion à Supabase validée avec succès !');
-      } else {
-        const errorText = await response.text();
-        const isMissingTable =
-          response.status === 404 ||
-          errorText.includes('PGRST205') ||
-          errorText.toLowerCase().includes('could not find the table') ||
-          errorText.toLowerCase().includes('does not exist');
-
-        if (isMissingTable) {
-          setTestResult({
-            success: false,
-            message: `Clé API et URL valides, mais la table « ${targetTable} » n'existe pas encore dans Supabase.`,
-            statusText: `Code HTTP ${response.status} — Exécutez d'abord le script SQL (onglet « Générateur SQL & Tables ») dans Supabase SQL Editor.`,
-            details: errorText.slice(0, 300),
-          });
-        } else {
-          setTestResult({
-            success: false,
-            message: `L'API Supabase a renvoyé une erreur (Code HTTP ${response.status}). Vérifiez l'URL et la clé publique.`,
-            details: errorText.slice(0, 300),
-          });
-        }
-      }
-    } catch (err: any) {
+      const result = await testSupabaseConnection(config);
       setTestResult({
-        success: false,
-        message: 'Impossible de joindre le serveur Supabase. Vérifiez l\'URL ou l\'accès réseau.',
-        details: err?.message || String(err),
+        success: result.success,
+        message: result.message,
+        statusText: result.statusText,
+        details: result.details,
       });
+      if (result.success) {
+        onShowToast('Connexion à Supabase validée avec succès !');
+      }
     } finally {
       setIsTesting(false);
     }
   };
 
-  // Push local ObjectBox database to Supabase (REST API Upsert)
+  // Push local ObjectBox database to Supabase (schéma dédié ou fallback planning_configurations)
   const handlePushToSupabase = async () => {
     if (!config.url || !config.anonKey) {
-      onShowToast('Veuillez configurer l\'URL et la clé Supabase avant la synchronisation.');
+      onShowToast("Veuillez configurer l'URL et la clé Supabase avant la synchronisation.");
       return;
     }
 
@@ -400,102 +346,40 @@ ON CONFLICT (id) DO UPDATE SET
 
     setIsSyncingPush(true);
     setSyncProgress('Préparation du payload ObjectBox...');
-
-    const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = buildSupabaseHeaders(config.anonKey, {
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates',
-    });
+    setTestResult(null);
 
     try {
-      // 1. Push Snapshot Backup to objectbox_sync_snapshots
-      setSyncProgress('Envoi de l\'instantané complet du mois...');
-      const monthName = hospitalConfig.guardMonthName || 'Octobre 2026';
-      const snapshotPayload = {
-        id: buildSupabaseSnapshotId(monthName, !!hospitalConfig.isModificatif),
-        month_name: monthName,
-        is_modificatif: !!hospitalConfig.isModificatif,
-        version: snapshot.version || 7,
-        staff_count: staffList.length,
-        snapshot_data: snapshot,
-        updated_at: new Date().toISOString(),
-      };
-
-      const snapRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameSnapshots || 'objectbox_sync_snapshots'}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(snapshotPayload),
-      });
-
-      if (!snapRes.ok) {
-        const snapErr = await snapRes.text();
-        throw new Error(`Erreur lors de la sauvegarde du snapshot: ${snapRes.status} - ${snapErr}`);
-      }
-
-      // 2. Push Staff Members in batch
-      setSyncProgress(`Envoi des ${staffList.length} membres du personnel...`);
-      const staffRows = buildSupabaseStaffRows(staffList);
-
-      const staffRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameStaff || 'staff_members'}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(staffRows),
-      });
-
-      if (!staffRes.ok) {
-        const staffErr = await staffRes.text();
-        throw new Error(`Erreur lors de l'envoi du personnel: ${staffRes.status} - ${staffErr}`);
-      }
-
-      // 3. Push Hospital Config singleton
-      setSyncProgress('Envoi de la configuration du service...');
-      const configPayload = buildSupabaseConfigPayload(snapshot);
-
-      const configRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameConfig || 'hospital_config'}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(configPayload),
-      });
-
-      if (!configRes.ok) {
-        const cfgErr = await configRes.text();
-        throw new Error(`Erreur lors de l'envoi de la config: ${configRes.status} - ${cfgErr}`);
-      }
-
-      // 4. Push Staff Leaves if any
-      const leaves = hospitalConfig.staffLeaves || [];
-      if (leaves.length > 0) {
-        setSyncProgress(`Envoi des ${leaves.length} congés nominatifs...`);
-        const leaveRows = leaves.map((l) => ({
-          id: l.id,
-          staff_id: l.staffId,
-          staff_name: l.staffName || '',
-          category: l.category || 'paramedical_guard',
-          leave_code: l.leaveCode,
-          leave_label: l.leaveLabel,
-          start_date: l.startDate,
-          end_date: l.endDate,
-          duration_days: l.durationDays,
-          is_merged_span: !!l.isMergedSpan,
-          dates_text: l.datesText || '',
-          updated_at: new Date().toISOString(),
-        }));
-        await fetch(`${cleanUrl}/rest/v1/staff_leaves`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(leaveRows),
-        });
-      }
-
-      const nowStr = new Date().toLocaleString('fr-FR');
-      saveConfig({ lastSyncedAt: nowStr });
+      const result = await syncActiveMonthToSupabase(snapshot, config, (msg) =>
+        setSyncProgress(msg)
+      );
       setSyncProgress(null);
-      onShowToast(`✅ Synchronisation réussie vers Supabase (${staffList.length} agents + configuration) !`);
+
+      if (result.success) {
+        if (result.lastSyncedAt) {
+          saveConfig({ lastSyncedAt: result.lastSyncedAt });
+        }
+        setTestResult({
+          success: true,
+          message: result.message,
+          statusText:
+            result.schemaMode === 'existing_hospital_schema'
+              ? 'Synchronisé sur la table existante public.planning_configurations'
+              : 'Synchronisé sur les tables dédiées Supabase',
+        });
+        onShowToast(result.message);
+      } else {
+        setTestResult({
+          success: false,
+          message: "Erreur lors de l'envoi vers Supabase.",
+          details: result.message,
+        });
+        onShowToast(`❌ Échec de l'envoi Supabase : ${result.message}`);
+      }
     } catch (err: any) {
       setSyncProgress(null);
       setTestResult({
         success: false,
-        message: 'Erreur lors de l\'envoi vers Supabase. Vérifiez que le script SQL a bien été exécuté.',
+        message: "Erreur lors de l'envoi vers Supabase.",
         details: err?.message || String(err),
       });
       onShowToast(`❌ Échec de l'envoi Supabase : ${err?.message || 'Erreur réseau'}`);
@@ -507,7 +391,7 @@ ON CONFLICT (id) DO UPDATE SET
   // Pull database from Supabase and synchronize with ObjectBox Store
   const handlePullFromSupabase = async () => {
     if (!config.url || !config.anonKey) {
-      onShowToast('Veuillez configurer l\'URL et la clé Supabase avant la synchronisation.');
+      onShowToast("Veuillez configurer l'URL et la clé Supabase avant la synchronisation.");
       return;
     }
 
@@ -518,63 +402,58 @@ ON CONFLICT (id) DO UPDATE SET
 
     setIsSyncingPull(true);
     setSyncProgress('Téléchargement des données distantes depuis Supabase...');
-
-    const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = buildSupabaseHeaders(config.anonKey);
+    setTestResult(null);
 
     try {
-      // 1. Check for full snapshot in objectbox_sync_snapshots
-      const snapUrl = `${cleanUrl}/rest/v1/${config.tableNameSnapshots || 'objectbox_sync_snapshots'}?select=*&order=updated_at.desc&limit=1`;
-      const snapRes = await fetch(snapUrl, { headers });
+      const result = await pullSnapshotFromSupabase(config, (msg) => setSyncProgress(msg));
+      setSyncProgress(null);
 
-      if (snapRes.ok) {
-        const snapData = await snapRes.json();
-        if (Array.isArray(snapData) && snapData.length > 0 && snapData[0].snapshot_data) {
-          const success = objectBoxStore.importJsonSnapshot(JSON.stringify(snapData[0].snapshot_data));
-          if (success) {
-            const nowStr = new Date().toLocaleString('fr-FR');
-            saveConfig({ lastSyncedAt: nowStr });
-            setSyncProgress(null);
-            onShowToast(`✅ Données distantes Supabase chargées et synchronisées dans ObjectBox !`);
-            return;
-          }
-        }
-      }
-
-      // 2. Fallback to staff_members table
-      const staffUrl = `${cleanUrl}/rest/v1/${config.tableNameStaff || 'staff_members'}?select=*`;
-      const staffRes = await fetch(staffUrl, { headers });
-
-      if (staffRes.ok) {
-        const staffData = await staffRes.json();
-        if (Array.isArray(staffData) && staffData.length > 0) {
-          staffData.forEach((row: any) => {
-            const mappedStaff: Partial<StaffEntity> = {
-              fullName: row.full_name,
-              category: row.category,
-              rolePortrait: row.role_portrait,
-              gradeLandscape: row.grade_landscape,
-              obsPortrait: row.obs_portrait,
-              horaireBlock: row.horaire_block,
-              teamGroup: row.team_group,
-              portraitOrder: row.portrait_order,
-              landscapeOrder: row.landscape_order,
-              weeklySchedule: row.weekly_schedule,
-              dailyActivity: row.daily_activity,
-              maternityLeave: row.maternity_leave || undefined,
-            };
-            objectBoxStore.putStaff({ ...mappedStaff, id: row.id } as StaffEntity);
+      if (result.success && result.snapshotData) {
+        const ok = objectBoxStore.importJsonSnapshot(JSON.stringify(result.snapshotData));
+        if (ok) {
+          if (result.lastSyncedAt) saveConfig({ lastSyncedAt: result.lastSyncedAt });
+          setTestResult({
+            success: true,
+            message: result.message,
           });
-
-          const nowStr = new Date().toLocaleString('fr-FR');
-          saveConfig({ lastSyncedAt: nowStr });
-          setSyncProgress(null);
-          onShowToast(`✅ ${staffData.length} membres du personnel synchronisés depuis Supabase !`);
+          onShowToast(result.message);
           return;
         }
       }
 
-      throw new Error('Aucune donnée trouvée sur Supabase. Exécutez d\'abord le script SQL ou envoyez les données.');
+      if (result.success && Array.isArray(result.staffRows) && result.staffRows.length > 0) {
+        result.staffRows.forEach((row: any) => {
+          const mappedStaff: Partial<StaffEntity> = {
+            fullName: row.full_name,
+            category: row.category,
+            rolePortrait: row.role_portrait,
+            gradeLandscape: row.grade_landscape,
+            obsPortrait: row.obs_portrait,
+            horaireBlock: row.horaire_block,
+            teamGroup: row.team_group,
+            portraitOrder: row.portrait_order,
+            landscapeOrder: row.landscape_order,
+            weeklySchedule: row.weekly_schedule,
+            dailyActivity: row.daily_activity,
+            maternityLeave: row.maternity_leave || undefined,
+          };
+          objectBoxStore.putStaff({ ...mappedStaff, id: row.id } as StaffEntity);
+        });
+        if (result.lastSyncedAt) saveConfig({ lastSyncedAt: result.lastSyncedAt });
+        setTestResult({
+          success: true,
+          message: result.message,
+        });
+        onShowToast(result.message);
+        return;
+      }
+
+      setTestResult({
+        success: false,
+        message: 'Erreur lors du téléchargement depuis Supabase.',
+        details: result.message,
+      });
+      onShowToast(`❌ ${result.message}`);
     } catch (err: any) {
       setSyncProgress(null);
       setTestResult({

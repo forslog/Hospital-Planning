@@ -44,6 +44,7 @@ interface PortraitPdfSheetsProps {
   onOpenAddNoteModal?: (target?: TableTargetKey) => void;
   onOpenOrganizer?: (category: StaffCategory) => void;
   onExportSingleTable?: (sheetId: string, title: string, filename: string, orientation: 'portrait' | 'landscape') => void;
+  purePdfMode?: boolean;
 }
 
 const LeavePickerButton: React.FC<{
@@ -497,6 +498,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
   onOpenAddNoteModal,
   onOpenOrganizer,
   onExportSingleTable,
+  purePdfMode = false,
 }) => {
   const doctors = staffList
     .filter((s) => s.category === 'medical')
@@ -644,18 +646,20 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
             className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
           >
             <div>
-              <TableQuickActionToolbar
-                title="Planning Hebdomadaire des Médecins"
-                category="medical"
-                sheetId={`doc-sheet-p1-${chunkIdx}`}
-                filename="EH_AinElTurck_Planning_Hebdomadaire_Medecins.pdf"
-                orientation="portrait"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
+              {!purePdfMode && (
+                <TableQuickActionToolbar
+                  title="Planning Hebdomadaire des Médecins"
+                  category="medical"
+                  sheetId={`doc-sheet-p1-${chunkIdx}`}
+                  filename="EH_AinElTurck_Planning_Hebdomadaire_Medecins.pdf"
+                  orientation="portrait"
+                  readOnly={readOnly}
+                  showTeamSort={false}
+                  onOpenOrganizer={onOpenOrganizer}
+                  onExportSingleTable={onExportSingleTable}
+                  onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+                />
+              )}
               <OfficialPortraitHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
@@ -943,18 +947,20 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
             className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
           >
             <div>
-              <TableQuickActionToolbar
-                title="Liste Nominative du Personnel Médical & OBS"
-                category="medical"
-                sheetId={`doc-sheet-p2-${chunkIdx}`}
-                filename="EH_AinElTurck_Liste_Personnel_Medical_OBS.pdf"
-                orientation="portrait"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
+              {!purePdfMode && (
+                <TableQuickActionToolbar
+                  title="Liste Nominative du Personnel Médical & OBS"
+                  category="medical"
+                  sheetId={`doc-sheet-p2-${chunkIdx}`}
+                  filename="EH_AinElTurck_Liste_Personnel_Medical_OBS.pdf"
+                  orientation="portrait"
+                  readOnly={readOnly}
+                  showTeamSort={false}
+                  onOpenOrganizer={onOpenOrganizer}
+                  onExportSingleTable={onExportSingleTable}
+                  onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+                />
+              )}
               <OfficialPortraitHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
@@ -1220,29 +1226,31 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
           className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
         >
           <div>
-            <TableQuickActionToolbar
-              title="Planning du Personnel Paramédical & Corps Commun"
-              category="paramedical_guard"
-              sheetId="doc-sheet-p3"
-              filename="EH_AinElTurck_Planning_Paramedical_Portrait.pdf"
-              orientation="portrait"
-              readOnly={readOnly}
-              showTeamSort={true}
-              onCustomSort={(criteria) => {
-                objectBoxStore.sortStaffByCategory('paramedical_guard', criteria, 'asc', 'both');
-                objectBoxStore.sortStaffByCategory('paramedical_day', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
-                objectBoxStore.sortStaffByCategory('hygiene', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
-              }}
-              onCustomOrganizer={() => {
-                if (onOpenTableManagementModal) {
-                  onOpenTableManagementModal('table3');
-                } else if (onOpenOrganizer) {
-                  onOpenOrganizer('paramedical_guard');
-                }
-              }}
-              onExportSingleTable={onExportSingleTable}
-              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-            />
+            {!purePdfMode && (
+              <TableQuickActionToolbar
+                title="Planning du Personnel Paramédical & Corps Commun"
+                category="paramedical_guard"
+                sheetId="doc-sheet-p3"
+                filename="EH_AinElTurck_Planning_Paramedical_Portrait.pdf"
+                orientation="portrait"
+                readOnly={readOnly}
+                showTeamSort={true}
+                onCustomSort={(criteria) => {
+                  objectBoxStore.sortStaffByCategory('paramedical_guard', criteria, 'asc', 'both');
+                  objectBoxStore.sortStaffByCategory('paramedical_day', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
+                  objectBoxStore.sortStaffByCategory('hygiene', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
+                }}
+                onCustomOrganizer={() => {
+                  if (onOpenTableManagementModal) {
+                    onOpenTableManagementModal('table3');
+                  } else if (onOpenOrganizer) {
+                    onOpenOrganizer('paramedical_guard');
+                  }
+                }}
+                onExportSingleTable={onExportSingleTable}
+                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+              />
+            )}
             <OfficialPortraitHeader config={config} onUpdateConfig={onUpdateConfig} readOnly={readOnly} compact={true} />
 
             {/* Title Block */}

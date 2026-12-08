@@ -44,6 +44,7 @@ interface LandscapePdfSheetsProps {
   onOpenAddNoteModal?: (target?: TableTargetKey) => void;
   onOpenOrganizer?: (category: StaffCategory) => void;
   onExportSingleTable?: (sheetId: string, title: string, filename: string, orientation: 'portrait' | 'landscape') => void;
+  purePdfMode?: boolean;
 }
 
 const TableQuickActionToolbar: React.FC<{
@@ -875,6 +876,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
   onOpenAddNoteModal,
   onOpenOrganizer,
   onExportSingleTable,
+  purePdfMode = false,
 }) => {
   const medicalRows = staffList
     .filter((s) => s.category === 'medical')
@@ -931,18 +933,20 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
             className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
           >
             <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau d'Activité Médicale (08h-16h)"
-                category="medical"
-                sheetId={`doc-sheet-l1-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Activite_Medical_08h-16h.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
+              {!purePdfMode && (
+                <TableQuickActionToolbar
+                  title="Tableau d'Activité Médicale (08h-16h)"
+                  category="medical"
+                  sheetId={`doc-sheet-l1-${chunkIdx}`}
+                  filename="EH_AinElTurck_Tableau_Activite_Medical_08h-16h.pdf"
+                  orientation="landscape"
+                  readOnly={readOnly}
+                  showTeamSort={false}
+                  onOpenOrganizer={onOpenOrganizer}
+                  onExportSingleTable={onExportSingleTable}
+                  onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+                />
+              )}
               <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
@@ -1075,18 +1079,20 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
             className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
           >
             <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau d'Activité Paramédicale Jour (08h-16h)"
-                category="paramedical_day"
-                sheetId={`doc-sheet-l2-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Activite_Paramedical_Jour_08h-16h.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
+              {!purePdfMode && (
+                <TableQuickActionToolbar
+                  title="Tableau d'Activité Paramédicale Jour (08h-16h)"
+                  category="paramedical_day"
+                  sheetId={`doc-sheet-l2-${chunkIdx}`}
+                  filename="EH_AinElTurck_Tableau_Activite_Paramedical_Jour_08h-16h.pdf"
+                  orientation="landscape"
+                  readOnly={readOnly}
+                  showTeamSort={false}
+                  onOpenOrganizer={onOpenOrganizer}
+                  onExportSingleTable={onExportSingleTable}
+                  onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+                />
+              )}
               <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
@@ -1219,18 +1225,20 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
             className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
           >
             <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau de Garde Paramédicale (16h — Équipes A-E)"
-                category="paramedical_guard"
-                sheetId={`doc-sheet-l3-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Garde_Paramedicale_16h.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={true}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
+              {!purePdfMode && (
+                <TableQuickActionToolbar
+                  title="Tableau de Garde Paramédicale (16h — Équipes A-E)"
+                  category="paramedical_guard"
+                  sheetId={`doc-sheet-l3-${chunkIdx}`}
+                  filename="EH_AinElTurck_Tableau_Garde_Paramedicale_16h.pdf"
+                  orientation="landscape"
+                  readOnly={readOnly}
+                  showTeamSort={true}
+                  onOpenOrganizer={onOpenOrganizer}
+                  onExportSingleTable={onExportSingleTable}
+                  onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+                />
+              )}
               <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
@@ -1396,18 +1404,20 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
             className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
           >
             <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau d'Activité Agents d'Hygiène (12h)"
-                category="hygiene"
-                sheetId={`doc-sheet-l4-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Activite_Hygiene.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
+              {!purePdfMode && (
+                <TableQuickActionToolbar
+                  title="Tableau d'Activité Agents d'Hygiène (12h)"
+                  category="hygiene"
+                  sheetId={`doc-sheet-l4-${chunkIdx}`}
+                  filename="EH_AinElTurck_Tableau_Activite_Hygiene.pdf"
+                  orientation="landscape"
+                  readOnly={readOnly}
+                  showTeamSort={false}
+                  onOpenOrganizer={onOpenOrganizer}
+                  onExportSingleTable={onExportSingleTable}
+                  onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+                />
+              )}
               <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}

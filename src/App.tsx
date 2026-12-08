@@ -102,6 +102,7 @@ import { translations, SupportedLocale } from './i18n/translations';
 import { ModernMedicalDashboard } from './components/ModernMedicalDashboard';
 import { ModernAppSidebar, ActiveTab } from './components/ModernAppSidebar';
 import { StaffLeaveAssignmentModal } from './components/StaffLeaveAssignmentModal';
+import { PdfDirectStudioView } from './components/PdfDirectStudioView';
 import { syncActiveMonthToSupabase } from './utils/supabaseSyncHelper';
 
 export default function App() {
@@ -1051,6 +1052,19 @@ class HospitalPdfGenerator {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('pdf_direct')}
+                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                    activeTab === 'pdf_direct'
+                      ? 'bg-white text-slate-900 shadow-sm font-bold'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                  title="Afficher uniquement les PDF avec édition directe et export total ou page par page"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-500" />
+                  <span>PDF Direct</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('staff')}
                   className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
                     activeTab === 'staff'
@@ -1758,6 +1772,28 @@ class HospitalPdfGenerator {
               </div>
             )}
           </div>
+        )}
+
+        {/* ====================================================================
+            TAB 1B: VUE PDF SEULE & ÉDITION DIRECTE SUR LE PDF
+           ==================================================================== */}
+        {activeTab === 'pdf_direct' && (
+          <PdfDirectStudioView
+            config={config}
+            staffList={staffList}
+            onUpdateConfig={handleUpdateConfig}
+            onUpdateStaffField={handleUpdateStaffField}
+            onUpdateDoctorWeekly={handleUpdateDoctorWeekly}
+            onUpdateStaffDayCell={handleUpdateStaffDayCell}
+            onAddStaff={handleAddStaff}
+            onDeleteStaff={handleDeleteStaff}
+            onToggleTableModificatif={handleToggleTableModificatif}
+            onOpenGuardRotationModal={() => setIsGuardRotationModalOpen(true)}
+            onOpenLeaveTypesModal={() => setIsLeaveTypesModalOpen(true)}
+            onOpenMaternityModal={handleOpenMaternityModal}
+            onOpenStaffLeaveModal={handleOpenStaffLeaveModal}
+            onShowToast={showToast}
+          />
         )}
 
         {/* ====================================================================

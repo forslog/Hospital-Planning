@@ -5,6 +5,9 @@ import {
   buildSupabaseConfigPayload,
   buildSupabaseStaffRows,
   buildSupabaseHeaders,
+  buildDeterministicUuid,
+  buildLegacyPlanningConfigPayload,
+  isMissingTableError,
   isJwtKey,
   isSecretSupabaseKey,
   DEFAULT_SUPABASE_URL,
@@ -67,4 +70,23 @@ test('buildSupabaseStaffRows maps all staff entities cleanly with leaves array',
     assert.ok(['medical', 'paramedical_day', 'paramedical_guard', 'hygiene'].includes(row.category));
     assert.ok(Array.isArray(row.leaves));
   }
+});
+
+test('isMissingTableError and buildLegacyPlanningConfigPayload handle existing Supabase schema cleanly', () => {
+  assert.equal(isMissingTableError(404, '{"code":"PGRST205"}'), true);
+  assert.equal(isMissingTableError(200, '[]'), false);
+
+  const uuidA = buildDeterministicUuid('snapshot_octobre_2026');
+  const uuidB = buildDeterministicUuid('snapshot_octobre_2026');
+  const uuidC = buildDeterministicUuid('snapshot_novembre_2026');
+  assert.equal(uuidA, uuidB);
+  assert.notEqual(uuidA, uuidC);
+  assert.match(uuidA, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+  const snapshot = objectBoxStore.getSnapshot();
+  const legacyPayload = buildLegacyPlanningConfigPayload(snapshot, 1);
+  assert.equal(legacyPayload.branch_id, 1);
+  assert.ok(legacyPayload.configuration_key.startsWith('web_snapshot:'));
+  assert.equal(legacyPayload.payload.kind, 'objectbox_web_snapshot');
+  assert.equal(legacyPayload.payload.snapshot_data, snapshot);
 });
