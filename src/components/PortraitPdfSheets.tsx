@@ -631,6 +631,38 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
   const p1DayWidth = (100 - p1NameWidth) / 5;
   const p2Widths = [cw.portraitTable2.name, cw.portraitTable2.grade, cw.portraitTable2.func];
 
+  const doctorScheduleQuickOptions = [
+    'Service',
+    'Consultation\nE.P.S.P BenSmir',
+    'Consultation\nE.P.S.P Mers El Kebir',
+    'Hôpital de Jour',
+    'Repos',
+  ];
+
+  const obsQuickOptions = [
+    '08h-16h',
+    '16h',
+    '12h',
+    'Congé Annuel',
+    'Congé de Maladie',
+    'Congé de Maternité',
+    'Récupération',
+  ];
+
+  const moveCategoryRow = (list: StaffEntity[], idx: number, delta: -1 | 1) => {
+    const current = list[idx];
+    const target = list[idx + delta];
+    if (!current || !target) return;
+    objectBoxStore.moveStaffItem(current.category, current.id, target.id, 'both');
+  };
+
+  const forwardCellTapToEditable = (e: React.MouseEvent<HTMLTableCellElement>) => {
+    if (readOnly) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, input, textarea, .editable-pdf-text')) return;
+    e.currentTarget.querySelector<HTMLElement>('.editable-pdf-text')?.click();
+  };
+
   return (
     <div className="flex flex-col items-center gap-8 print-only-container">
       {/* =====================================================================
@@ -812,7 +844,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         }`}
                       >
                         <td
-                          className={`border border-[#7F7F7F] px-2 py-1 text-[14.5px] sm:text-[15px] font-semibold text-center relative whitespace-nowrap ${rowBgClass}`}
+                          onClick={forwardCellTapToEditable}
+                          className={`pdf-touch-cell border border-[#7F7F7F] px-2 py-1 text-[14.5px] sm:text-[15px] font-semibold text-center relative whitespace-nowrap ${rowBgClass}`}
                         >
                           <div className="flex items-center justify-center gap-1.5">
                             {!readOnly && (
@@ -826,6 +859,18 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             <EditableText
                               value={doc.fullName}
                               readOnly={readOnly}
+                              editTitle={`Médecin (${doc.fullName})`}
+                              onMoveUp={
+                                chunkIdx * 7 + docIdx > 0
+                                  ? () => moveCategoryRow(doctors, chunkIdx * 7 + docIdx, -1)
+                                  : undefined
+                              }
+                              onMoveDown={
+                                chunkIdx * 7 + docIdx < doctors.length - 1
+                                  ? () => moveCategoryRow(doctors, chunkIdx * 7 + docIdx, 1)
+                                  : undefined
+                              }
+                              onDeleteRow={() => onDeleteStaff(doc.id)}
                               className="whitespace-nowrap font-semibold tracking-tight block overflow-visible text-center"
                               onChange={(v) => onUpdateStaffField(doc.id, 'fullName', v)}
                             />
@@ -848,12 +893,15 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         ).map((dayKey) => (
                           <td
                             key={dayKey}
-                            className={`border border-[#7F7F7F] px-0.5 py-1 text-[13px] sm:text-[13.5px] leading-tight font-semibold align-middle overflow-hidden text-center max-h-[50px] ${rowBgClass}`}
+                            onClick={forwardCellTapToEditable}
+                            className={`pdf-touch-cell border border-[#7F7F7F] px-0.5 py-1 text-[13px] sm:text-[13.5px] leading-tight font-semibold align-middle overflow-hidden text-center max-h-[50px] ${rowBgClass}`}
                           >
                             <EditableText
                               value={doc.weeklySchedule[dayKey]}
                               multiline
                               readOnly={readOnly}
+                              editTitle={`${doc.fullName} · ${dayKey.charAt(0).toUpperCase() + dayKey.slice(1)}`}
+                              quickOptions={doctorScheduleQuickOptions}
                               onChange={(v) => onUpdateDoctorWeekly(doc.id, dayKey, v)}
                             />
                           </td>
@@ -1112,7 +1160,10 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             : 'bg-[#E2EDF8] hover:bg-[#D5E3F2]'
                         }`}
                       >
-                        <td className={`border border-[#7F7F7F] px-2 py-1 text-center relative whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}>
+                        <td
+                          onClick={forwardCellTapToEditable}
+                          className={`pdf-touch-cell border border-[#7F7F7F] px-2 py-1 text-center relative whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}
+                        >
                           <div className="flex items-center justify-center gap-1.5">
                             {!readOnly && (
                               <span
@@ -1125,6 +1176,18 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             <EditableText
                               value={doc.fullName}
                               readOnly={readOnly}
+                              editTitle={`Médecin (${doc.fullName})`}
+                              onMoveUp={
+                                chunkIdx * 12 + docIdx > 0
+                                  ? () => moveCategoryRow(doctors, chunkIdx * 12 + docIdx, -1)
+                                  : undefined
+                              }
+                              onMoveDown={
+                                chunkIdx * 12 + docIdx < doctors.length - 1
+                                  ? () => moveCategoryRow(doctors, chunkIdx * 12 + docIdx, 1)
+                                  : undefined
+                              }
+                              onDeleteRow={() => onDeleteStaff(doc.id)}
                               className="whitespace-nowrap text-center"
                               onChange={(v) => onUpdateStaffField(doc.id, 'fullName', v)}
                             />
@@ -1140,18 +1203,27 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             </button>
                           )}
                         </td>
-                        <td className={`border border-[#7F7F7F] px-2 py-1 whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}>
+                        <td
+                          onClick={forwardCellTapToEditable}
+                          className={`pdf-touch-cell border border-[#7F7F7F] px-2 py-1 whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}
+                        >
                           <EditableText
                             value={doc.rolePortrait}
                             readOnly={readOnly}
+                            editTitle={`Grade (${doc.fullName})`}
                             className="whitespace-nowrap"
                             onChange={(v) => onUpdateStaffField(doc.id, 'rolePortrait', v)}
                           />
                         </td>
-                        <td className={`border border-[#7F7F7F] px-2 py-1 whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}>
+                        <td
+                          onClick={forwardCellTapToEditable}
+                          className={`pdf-touch-cell border border-[#7F7F7F] px-2 py-1 whitespace-nowrap overflow-hidden text-ellipsis align-middle ${rowBgClass}`}
+                        >
                           <EditableText
                             value={doc.obsPortrait}
                             readOnly={readOnly}
+                            editTitle={`Observation (${doc.fullName})`}
+                            quickOptions={obsQuickOptions}
                             className="whitespace-nowrap"
                             onChange={(v) => onUpdateStaffField(doc.id, 'obsPortrait', v)}
                           />
@@ -1453,12 +1525,22 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         )}
                       </td>
                     )}
-                    <td className={`border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
+                    <td
+                      onClick={forwardCellTapToEditable}
+                      className={`pdf-touch-cell border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
                       idx === paramedicalDay.length - 1 ? 'border-b border-black' : ''
                     }`}>
                       <EditableText
                         value={staff.fullName}
                         readOnly={readOnly}
+                        editTitle={`Agent 08h-16h (${staff.fullName})`}
+                        onMoveUp={idx > 0 ? () => moveCategoryRow(paramedicalDay, idx, -1) : undefined}
+                        onMoveDown={
+                          idx < paramedicalDay.length - 1
+                            ? () => moveCategoryRow(paramedicalDay, idx, 1)
+                            : undefined
+                        }
+                        onDeleteRow={() => onDeleteStaff(staff.id)}
                         className="whitespace-nowrap text-center"
                         onChange={(v) => onUpdateStaffField(staff.id, 'fullName', v)}
                       />
@@ -1474,23 +1556,29 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                       )}
                     </td>
                     <td
-                      className="border-x border-black px-1.5 py-[1px] font-medium whitespace-nowrap overflow-hidden text-ellipsis max-w-0"
+                      onClick={forwardCellTapToEditable}
+                      className="pdf-touch-cell border-x border-black px-1.5 py-[1px] font-medium whitespace-nowrap overflow-hidden text-ellipsis max-w-0"
                       style={{ borderTop: 'none', borderBottom: 'none' }}
                     >
                       <EditableText
                         value={staff.rolePortrait}
                         readOnly={readOnly}
+                        editTitle={`Grade (${staff.fullName})`}
                         className="whitespace-nowrap"
                         onChange={(v) => onUpdateStaffField(staff.id, 'rolePortrait', v)}
                       />
                     </td>
                     <td
-                      className="border-x border-black px-1.5 py-[1px] text-center font-medium relative group/obs"
+                      onClick={forwardCellTapToEditable}
+                      className="pdf-touch-cell border-x border-black px-1.5 py-[1px] text-center font-medium relative group/obs"
                       style={{ borderTop: 'none', borderBottom: 'none' }}
                     >
                       <EditableText
                         value={staff.obsPortrait}
                         readOnly={readOnly}
+                        editTitle={`Observation (${staff.fullName})`}
+                        quickOptions={obsQuickOptions}
+                        className="whitespace-nowrap"
                         onChange={(v) => onUpdateStaffField(staff.id, 'obsPortrait', v)}
                       />
                       {!readOnly && (
@@ -1582,12 +1670,26 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                           key={member.id}
                           className="group h-[19px] leading-tight hover:bg-amber-50/40"
                         >
-                          <td className={`border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
+                          <td
+                            onClick={forwardCellTapToEditable}
+                            className={`pdf-touch-cell border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
                             isVeryLast16hRow ? 'border-b border-black' : ''
                           }`}>
                             <EditableText
                               value={member.fullName}
                               readOnly={readOnly}
+                              editTitle={`Agent Garde 16h (${member.fullName})`}
+                              onMoveUp={
+                                mIdx > 0
+                                  ? () => moveCategoryRow(groupMembers, mIdx, -1)
+                                  : undefined
+                              }
+                              onMoveDown={
+                                mIdx < groupMembers.length - 1
+                                  ? () => moveCategoryRow(groupMembers, mIdx, 1)
+                                  : undefined
+                              }
+                              onDeleteRow={() => onDeleteStaff(member.id)}
                               className="whitespace-nowrap text-center"
                               onChange={(v) => onUpdateStaffField(member.id, 'fullName', v)}
                             />
@@ -1603,23 +1705,28 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             )}
                           </td>
                           <td
-                            className="border-x border-black px-1.5 py-[1px] font-medium whitespace-nowrap overflow-hidden text-ellipsis max-w-0"
+                            onClick={forwardCellTapToEditable}
+                            className="pdf-touch-cell border-x border-black px-1.5 py-[1px] font-medium whitespace-nowrap overflow-hidden text-ellipsis max-w-0"
                             style={{ borderTop: 'none', borderBottom: 'none' }}
                           >
                             <EditableText
                               value={member.rolePortrait}
                               readOnly={readOnly}
+                              editTitle={`Grade (${member.fullName})`}
                               className="whitespace-nowrap"
                               onChange={(v) => onUpdateStaffField(member.id, 'rolePortrait', v)}
                             />
                           </td>
                           <td
-                            className="border-x border-black px-1.5 py-[1px] text-center font-medium relative group/obs"
+                            onClick={forwardCellTapToEditable}
+                            className="pdf-touch-cell border-x border-black px-1.5 py-[1px] text-center font-medium relative group/obs"
                             style={{ borderTop: 'none', borderBottom: 'none' }}
                           >
                             <EditableText
                               value={member.obsPortrait}
                               readOnly={readOnly}
+                              editTitle={`Observation (${member.fullName})`}
+                              quickOptions={obsQuickOptions}
                               onChange={(v) => onUpdateStaffField(member.id, 'obsPortrait', v)}
                             />
                             {!readOnly && (
@@ -1664,12 +1771,22 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         )}
                       </td>
                     )}
-                    <td className={`border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
+                    <td
+                      onClick={forwardCellTapToEditable}
+                      className={`pdf-touch-cell border border-black px-1.5 py-[1px] text-center font-medium relative whitespace-nowrap overflow-hidden text-ellipsis max-w-0 ${
                       idx === hygieneStaff.length - 1 ? 'border-b border-black' : ''
                     }`}>
                       <EditableText
                         value={staff.fullName}
                         readOnly={readOnly}
+                        editTitle={`Agent Hygiène 12h (${staff.fullName})`}
+                        onMoveUp={idx > 0 ? () => moveCategoryRow(hygieneStaff, idx, -1) : undefined}
+                        onMoveDown={
+                          idx < hygieneStaff.length - 1
+                            ? () => moveCategoryRow(hygieneStaff, idx, 1)
+                            : undefined
+                        }
+                        onDeleteRow={() => onDeleteStaff(staff.id)}
                         className="whitespace-nowrap text-center"
                         onChange={(v) => onUpdateStaffField(staff.id, 'fullName', v)}
                       />
@@ -1685,23 +1802,28 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                       )}
                     </td>
                     <td
-                      className="border-x border-black px-1.5 py-[1px] font-medium whitespace-nowrap overflow-hidden text-ellipsis max-w-0"
+                      onClick={forwardCellTapToEditable}
+                      className="pdf-touch-cell border-x border-black px-1.5 py-[1px] font-medium whitespace-nowrap overflow-hidden text-ellipsis max-w-0"
                       style={{ borderTop: 'none', borderBottom: 'none' }}
                     >
                       <EditableText
                         value={staff.rolePortrait}
                         readOnly={readOnly}
+                        editTitle={`Grade (${staff.fullName})`}
                         className="whitespace-nowrap"
                         onChange={(v) => onUpdateStaffField(staff.id, 'rolePortrait', v)}
                       />
                     </td>
                     <td
-                      className="border-x border-black px-1.5 py-[1px] text-center font-medium relative group/obs"
+                      onClick={forwardCellTapToEditable}
+                      className="pdf-touch-cell border-x border-black px-1.5 py-[1px] text-center font-medium relative group/obs"
                       style={{ borderTop: 'none', borderBottom: 'none' }}
                     >
                       <EditableText
                         value={staff.obsPortrait}
                         readOnly={readOnly}
+                        editTitle={`Observation (${staff.fullName})`}
+                        quickOptions={obsQuickOptions}
                         onChange={(v) => onUpdateStaffField(staff.id, 'obsPortrait', v)}
                       />
                       {!readOnly && (

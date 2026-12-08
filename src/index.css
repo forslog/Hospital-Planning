@@ -84,13 +84,19 @@
 .is-exporting-pdf button,
 .is-exporting-pdf .no-print,
 .is-exporting-pdf [data-no-print="true"],
-.is-exporting-pdf [role="button"],
+.is-exporting-pdf [role="button"]:not(.editable-pdf-text),
 .is-exporting-pdf .table-action-toolbar,
 .is-exporting-pdf .quick-actions-menu {
   display: none !important;
   visibility: hidden !important;
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+.editable-pdf-text,
+.pdf-touch-cell {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(244, 63, 94, 0.16);
 }
 
 @media print {
@@ -117,6 +123,7 @@
   .pdf-print-zoom {
     transform: none !important;
     width: auto !important;
+    height: auto !important;
     min-width: 0 !important;
     margin: 0 auto !important;
   }
@@ -133,7 +140,7 @@
   button,
   .no-print,
   [data-no-print="true"],
-  [role="button"],
+  [role="button"]:not(.editable-pdf-text),
   .table-action-toolbar,
   .quick-actions-menu {
     display: none !important;

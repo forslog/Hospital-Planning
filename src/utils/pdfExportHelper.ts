@@ -14,13 +14,61 @@ async function captureSheet(
   el: HTMLElement,
   scale: number
 ): Promise<HTMLCanvasElement> {
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // ignore font loading timeout/errors
+    }
+  }
+
+  // Force synchronous layout reflow after removing zoom transforms
+  void el.offsetHeight;
+  const targetWidth = Math.max(el.offsetWidth, el.scrollWidth);
+  const targetHeight = Math.max(el.offsetHeight, el.scrollHeight);
+
   return html2canvas(el, {
     scale,
     useCORS: true,
     logging: false,
     backgroundColor: '#ffffff',
-    windowWidth: el.scrollWidth,
-    windowHeight: el.scrollHeight,
+    scrollX: 0,
+    scrollY: 0,
+    width: targetWidth,
+    height: targetHeight,
+    windowWidth: Math.max(targetWidth, 1280),
+    windowHeight: Math.max(targetHeight, 1200),
+    onclone: (clonedDoc, clonedEl) => {
+      clonedDoc.body.classList.add('is-exporting-pdf');
+
+      // Supprime tout clipping/scroll/transform sur les ancêtres dans le clone de capture
+      let ancestor: HTMLElement | null = clonedEl.parentElement;
+      while (ancestor && ancestor !== clonedDoc.documentElement) {
+        ancestor.style.overflow = 'visible';
+        ancestor.style.overflowX = 'visible';
+        ancestor.style.overflowY = 'visible';
+        ancestor.style.maxHeight = 'none';
+        ancestor.style.height = 'auto';
+        ancestor.style.transform = 'none';
+        ancestor.style.transition = 'none';
+        ancestor = ancestor.parentElement;
+      }
+
+      clonedEl.style.margin = '0';
+      clonedEl.style.transform = 'none';
+      clonedEl.style.boxShadow = 'none';
+      clonedEl.style.visibility = 'visible';
+      clonedEl.style.opacity = '1';
+
+      // Garantit que tous les textes éditables des tableaux restent parfaitement visibles
+      clonedEl
+        .querySelectorAll<HTMLElement>('.editable-pdf-text, [data-editable-pdf="true"]')
+        .forEach((node) => {
+          node.style.display = 'inline-block';
+          node.style.visibility = 'visible';
+          node.style.opacity = '1';
+        });
+    },
     ignoreElements: (element: Element) => {
       // 1. Masquer impérativement tout élément <button> ou descendant de bouton
       if (element.tagName === 'BUTTON' || (element.closest && Boolean(element.closest('button')))) {
@@ -102,14 +150,16 @@ export async function exportDirectPdf({
 
   let pdf: jsPDF | null = null;
 
-  // Neutralise le zoom d'écran (transform scale + largeurs contraintes)
-  // le temps de la capture : html2canvas échoue sur des ancêtres transformés.
+  // Neutralise le zoom d'écran (transform scale + largeurs/hauteurs contraintes)
+  // le temps de la capture : html2canvas échoue sur des ancêtres transformés ou tronqués.
   const zoomEls = Array.from(document.querySelectorAll<HTMLElement>('.pdf-print-zoom'));
   const zoomSnapshots = zoomEls.map((el) => ({
     el,
     transform: el.style.transform,
     width: el.style.width,
+    height: el.style.height,
     minWidth: el.style.minWidth,
+    overflow: el.style.overflow,
     transition: el.style.transition,
   }));
   const stageEls = Array.from(document.querySelectorAll<HTMLElement>('.pdf-print-stage'));
@@ -122,7 +172,9 @@ export async function exportDirectPdf({
   zoomEls.forEach((el) => {
     el.style.transform = 'none';
     el.style.width = 'auto';
+    el.style.height = 'auto';
     el.style.minWidth = '0';
+    el.style.overflow = 'visible';
     el.style.transition = 'none';
   });
   stageEls.forEach((el) => {
@@ -132,7 +184,9 @@ export async function exportDirectPdf({
 
   // Active le mode strict d'export PDF (masque immédiatement tous les boutons et contrôles)
   document.body.classList.add('is-exporting-pdf');
-  await new Promise((r) => setTimeout(r, 60));
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 60)))
+  );
 
   try {
     for (let i = 0; i < elements.length; i++) {
@@ -156,6 +210,10 @@ export async function exportDirectPdf({
       } catch (err) {
         console.warn('Retry capture at scale 1:', err);
         canvas = await captureSheet(el, 1);
+      }
+
+      if (canvas.width === 0 || canvas.height === 0) {
+        throw new Error('La capture PDF a produit un canvas vide.');
       }
 
       const imgData = canvas.toDataURL('image/jpeg', 0.95);
@@ -187,10 +245,12 @@ export async function exportDirectPdf({
     document.body.classList.remove('is-exporting-pdf');
 
     // Restaure le zoom d'écran quoi qu'il arrive
-    zoomSnapshots.forEach(({ el, transform, width, minWidth, transition }) => {
+    zoomSnapshots.forEach(({ el, transform, width, height, minWidth, overflow, transition }) => {
       el.style.transform = transform;
       el.style.width = width;
+      el.style.height = height;
       el.style.minWidth = minWidth;
+      el.style.overflow = overflow;
       el.style.transition = transition;
     });
     stageSnapshots.forEach(({ el, overflowX, justifyContent }) => {

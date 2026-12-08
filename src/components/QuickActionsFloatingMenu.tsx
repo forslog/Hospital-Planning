@@ -132,7 +132,7 @@ export const QuickActionsFloatingMenu: React.FC<QuickActionsFloatingMenuProps> =
       exit={{ opacity: 0, y: 50, scale: 0.93 }}
       transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
       aria-label={t.quickActionsTitle}
-      className="no-print fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 max-w-[calc(100vw-24px)] sm:max-w-sm select-none font-sans"
+      className="no-print fixed bottom-20 right-3 lg:bottom-5 lg:right-5 z-40 max-w-[calc(100vw-24px)] sm:max-w-sm select-none font-sans"
     >
       <AnimatePresence mode="wait">
         {/* COLLAPSED FLOATING PILL */}

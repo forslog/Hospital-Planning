@@ -1,8 +1,13 @@
 ; Script Inno Setup 6 pour E.H. Aïn El Türck — Gestion des Plannings & Tableaux d'Activité
-; Génère l'installateur Windows autonome .exe
+; Génère l'installateur Windows autonome versionné .exe
 
 #define MyAppName "EH Ain El Turck Plannings"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.1.0"
+#endif
+#ifndef MyAppReleaseVersion
+  #define MyAppReleaseVersion MyAppVersion
+#endif
 #define MyAppPublisher "Etablissement Hospitalier d'Ain El Turck"
 #define MyAppURL "https://sante.gov.dz"
 #define MyAppExeName "EH_AinElTurck_Plannings.exe"
@@ -11,6 +16,7 @@
 AppId={{E61A8F09-77BA-4BD3-9FE4-A6A4D92BD101}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} v{#MyAppReleaseVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
@@ -19,13 +25,14 @@ DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=LICENSE.txt
 OutputDir=Output
-OutputBaseFilename=EH_AinElTurck_Plannings_Setup_v1.0.0
+OutputBaseFilename=EH_AinElTurck_Plannings_Setup_v{#MyAppReleaseVersion}
 SetupIconFile=public/icon.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
 ArchitecturesInstallIn64BitMode=x64compatible
+VersionInfoVersion={#MyAppVersion}.0
 
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
@@ -37,9 +44,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Distribution web compilée
 Source: "dist\*"; DestDir: "{app}\resources\app\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Lanceur / Wrapper webview Windows
+; Ressources publiques & icônes
 Source: "public\*"; DestDir: "{app}\resources\app\public"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "windows-runner.bat"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
+; Lanceur Windows natif (.exe compilé avec serveur HTTP local intégré)
+Source: "windows-build\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Script de secours PowerShell
+Source: "windows-runner.bat"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\resources\app\public\icon.ico"

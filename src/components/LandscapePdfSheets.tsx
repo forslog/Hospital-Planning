@@ -470,6 +470,26 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
     return detectGuardTeamLeaveConflicts(rows, config.daysColumns);
   }, [rows, config.daysColumns, showTeamColumn]);
 
+  const dayQuickOptions = useMemo(() => {
+    const base = ['N', 'J', 'Jour', 'Nuit', 'RE', 'G', 'F'];
+    const leaveCodes = (config.leaveTypes || []).map((lt) => lt.code).filter(Boolean);
+    return Array.from(new Set([...base, ...leaveCodes]));
+  }, [config.leaveTypes]);
+
+  const moveRowByDelta = (idx: number, delta: -1 | 1) => {
+    const target = rows[idx + delta];
+    const current = rows[idx];
+    if (!current || !target) return;
+    objectBoxStore.moveStaffItem(current.category, current.id, target.id, 'both');
+  };
+
+  const forwardCellTapToEditable = (e: React.MouseEvent<HTMLTableCellElement>) => {
+    if (readOnly) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, input, textarea, .editable-pdf-text')) return;
+    e.currentTarget.querySelector<HTMLElement>('.editable-pdf-text')?.click();
+  };
+
   return (
     <div
       onMouseLeave={() => setIsMouseDown(false)}
@@ -575,7 +595,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
           </tr>
         </thead>
         <tbody>
-          {rows.map((staff) => {
+          {rows.map((staff, rowIdx) => {
             const cleanGrade = (staff.gradeLandscape || '').replace(/\r?\n+/g, ' ').trim();
             return (
               <tr
@@ -600,7 +620,10 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                 className={`group ${rowHeightClass} font-medium transition-colors hover:bg-slate-50`}
               >
                   {/* Nom et Prénom */}
-                  <td className="border border-[#CCCCCC] bg-white text-black px-1 text-center relative whitespace-nowrap align-middle">
+                  <td
+                    onClick={forwardCellTapToEditable}
+                    className="pdf-touch-cell border border-[#CCCCCC] bg-white text-black px-1 text-center relative whitespace-nowrap align-middle"
+                  >
                     <div className="flex items-center justify-center gap-1">
                       {!readOnly && (
                         <span
@@ -613,6 +636,10 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                       <EditableText
                         value={staff.fullName}
                         readOnly={readOnly}
+                        editTitle={`Nom et Prénom (${staff.fullName})`}
+                        onMoveUp={rowIdx > 0 ? () => moveRowByDelta(rowIdx, -1) : undefined}
+                        onMoveDown={rowIdx < rows.length - 1 ? () => moveRowByDelta(rowIdx, 1) : undefined}
+                        onDeleteRow={() => onDeleteStaff(staff.id)}
                         className={`whitespace-nowrap font-semibold tracking-tight block overflow-visible text-center ${
                           compactRows ? 'text-[12px] sm:text-[12.5px]' : 'text-[12.5px] sm:text-[13px]'
                         }`}
@@ -640,12 +667,26 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                   </td>
 
                   {/* Grade */}
-                  <td className={`border border-[#CCCCCC] bg-white text-black px-1 leading-tight align-middle whitespace-nowrap text-center ${
+                  <td
+                    onClick={forwardCellTapToEditable}
+                    className={`pdf-touch-cell border border-[#CCCCCC] bg-white text-black px-1 leading-tight align-middle whitespace-nowrap text-center ${
                     compactRows ? 'text-[12px] sm:text-[12.5px]' : 'text-[12.5px] sm:text-[13px]'
                   }`}>
                     <EditableText
                       value={cleanGrade}
                       readOnly={readOnly}
+                      editTitle={`Grade (${staff.fullName})`}
+                      quickOptions={[
+                        'Médecin Chef',
+                        'Méd. Spécialiste',
+                        'Résident',
+                        'Méd. Généraliste',
+                        'Surveillant',
+                        'ISP',
+                        'IDE',
+                        'ATS',
+                        'Agent Hygiène',
+                      ]}
                       className="whitespace-nowrap font-medium block overflow-visible text-center tracking-tight"
                       onChange={(v) => onUpdateStaffField(staff.id, 'gradeLandscape', v.replace(/\r?\n+/g, ' ').trim())}
                     />
@@ -653,11 +694,16 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
 
                   {/* Équipe (only on Page 3 - 16h) */}
                   {showTeamColumn && (
-                    <td className="border border-[#CCCCCC] bg-white text-black px-0.5 font-bold text-center align-middle text-[12.5px]">
+                    <td
+                      onClick={forwardCellTapToEditable}
+                      className="pdf-touch-cell border border-[#CCCCCC] bg-white text-black px-0.5 font-bold text-center align-middle text-[12.5px]"
+                    >
                       <div className="flex items-center justify-center gap-0.5">
                         <EditableText
                           value={staff.teamGroup}
                           readOnly={readOnly}
+                          editTitle={`Équipe de garde (${staff.fullName})`}
+                          quickOptions={['A', 'B', 'C', 'D', 'E']}
                           onChange={(v) => onUpdateStaffField(staff.id, 'teamGroup', v)}
                         />
                         {guardConflicts?.conflictsByStaffId[staff.id] && (
@@ -780,6 +826,9 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                           setIsMouseDown(true);
                           onUpdateStaffDayCell(staff.id, col.day, activePaintCode);
                         }}
+                        onTouchStart={() => {
+                          onUpdateStaffDayCell(staff.id, col.day, activePaintCode);
+                        }}
                         onMouseEnter={() => {
                           if (isMouseDown) {
                             onUpdateStaffDayCell(staff.id, col.day, activePaintCode);
@@ -790,7 +839,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                             ? `⚠️ Conflit de congés : ${dayConflict!.conflictingStaff.map((s) => s.fullName).join(' & ')} (Équipe ${staff.teamGroup}) sont simultanément en congé le Jour ${col.day}`
                             : `Peindre "${activePaintCode}" (Jour ${col.day}${isHoliday ? ' — Férié' : ''})`
                         }
-                        className={`border cursor-crosshair px-0.5 transition-transform active:scale-95 ${dayCellBg} ${
+                        className={`pdf-touch-cell border cursor-crosshair px-0.5 transition-transform active:scale-95 ${dayCellBg} ${
                           isBlack
                             ? 'hover:bg-neutral-800'
                             : isHoliday
@@ -814,7 +863,8 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                     cells.push(
                       <td
                         key={col.day}
-                        className={`border px-0.5 relative ${dayCellBg}`}
+                        onClick={forwardCellTapToEditable}
+                        className={`pdf-touch-cell border px-0.5 relative cursor-pointer ${dayCellBg}`}
                         title={
                           isCellConflicted
                             ? `⚠️ Conflit de congés : ${dayConflict!.conflictingStaff.map((s) => s.fullName).join(' & ')} (Équipe ${staff.teamGroup}) ont des congés simultanés le Jour ${col.day}`
@@ -828,6 +878,8 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                             value={cellVal}
                             darkSurface={isBlack}
                             readOnly={readOnly}
+                            editTitle={`${staff.fullName} · Jour ${col.day} (${col.dow})`}
+                            quickOptions={dayQuickOptions}
                             className={isFerie ? 'font-bold text-red-700' : isConge ? 'font-bold text-amber-800' : ''}
                             onChange={(v) => onUpdateStaffDayCell(staff.id, col.day, v)}
                           />

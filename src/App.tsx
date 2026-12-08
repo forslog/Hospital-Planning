@@ -302,6 +302,22 @@ export default function App() {
     setIsTableOrganizerModalOpen(true);
   };
 
+  const ensureSheetsMountedForExport = async (targetOrientation: 'portrait' | 'landscape') => {
+    if (activeTab === 'pdf_direct') {
+      // PDF Direct garde toutes les feuilles Portrait + Paysage déjà montées dans le DOM
+      return;
+    }
+    if (activeTab !== 'documents') {
+      setActiveTab('pdf_direct');
+      await new Promise((r) => setTimeout(r, 320));
+      return;
+    }
+    if (orientation !== targetOrientation) {
+      setOrientation(targetOrientation);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  };
+
   const handleExportSingleTable = async (
     sheetId: string,
     title: string,
@@ -312,10 +328,7 @@ export default function App() {
     setExportProgress({ current: 1, total: 1 });
     showToast(`Génération du document PDF pour : ${title}...`);
     try {
-      if (orientation !== targetOrientation) {
-        setOrientation(targetOrientation);
-        await new Promise((r) => setTimeout(r, 220));
-      }
+      await ensureSheetsMountedForExport(targetOrientation);
       await exportDirectPdf({
         orientation: targetOrientation,
         filename,
@@ -342,10 +355,7 @@ export default function App() {
       for (let i = 0; i < options.length; i++) {
         const opt = options[i];
         setExportProgress({ current: i + 1, total: options.length });
-        if (orientation !== opt.orientation) {
-          setOrientation(opt.orientation);
-          await new Promise((r) => setTimeout(r, 250));
-        }
+        await ensureSheetsMountedForExport(opt.orientation);
         await exportDirectPdf({
           orientation: opt.orientation,
           filename: opt.filename,
@@ -464,9 +474,18 @@ export default function App() {
     showToast("Génération du document PDF direct en cours...");
     try {
       const monthSlug = (config.guardMonthName || 'Planning_2026').replace(/\s+/g, '_');
-      const filename = `EH_Ain_El_Turck_${orientation.toUpperCase()}_${monthSlug}.pdf`;
+      if (activeTab !== 'documents' && activeTab !== 'pdf_direct') {
+        setActiveTab('pdf_direct');
+        await new Promise((r) => setTimeout(r, 320));
+      }
+      const targetOrientation: 'portrait' | 'landscape' | 'mixed' =
+        activeTab === 'documents' ? orientation : 'mixed';
+      const filename =
+        targetOrientation === 'mixed'
+          ? `EH_Ain_El_Turck_Totalite_Plannings_${monthSlug}.pdf`
+          : `EH_Ain_El_Turck_${orientation.toUpperCase()}_${monthSlug}.pdf`;
       await exportDirectPdf({
-        orientation,
+        orientation: targetOrientation,
         filename,
         onProgress: (current, total) => setExportProgress({ current, total }),
       });
@@ -1094,19 +1113,19 @@ class HospitalPdfGenerator {
   };
 
   return (
-    <div className="min-h-screen medical-dashboard-bg text-slate-900 p-2 sm:p-3.5 lg:p-5 flex flex-col justify-start font-sans antialiased">
-      {/* Toast Notification */}
+    <div className="min-h-screen medical-dashboard-bg text-slate-900 p-0 sm:p-3.5 lg:p-5 flex flex-col justify-start font-sans antialiased">
+      {/* Toast Notification (au-dessus de la barre de navigation mobile) */}
       {toastMessage && (
-        <div className="no-print fixed bottom-5 right-5 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-lg shadow-2xl flex items-center gap-2 border border-emerald-400 text-sm font-medium animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <Check className="w-4 h-4" />
-          <span>{toastMessage}</span>
+        <div className="no-print fixed bottom-20 left-3 right-3 sm:left-auto sm:right-5 lg:bottom-5 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 border border-emerald-400 text-xs sm:text-sm font-medium animate-in fade-in slide-in-from-bottom-3 duration-200">
+          <Check className="w-4 h-4 shrink-0" />
+          <span className="line-clamp-2">{toastMessage}</span>
         </div>
       )}
 
       {/* PROTOTYPE-INSPIRED CURVED CONTAINER FRAME */}
-      <div className="w-full max-w-[1720px] mx-auto bg-[#F7F8FC] rounded-[28px] sm:rounded-[36px] shadow-[0_30px_90px_rgba(0,0,0,0.65)] border border-slate-700/30 flex flex-col lg:flex-row min-h-[94vh] overflow-hidden">
+      <div className="w-full max-w-[1720px] mx-auto bg-[#F7F8FC] rounded-none sm:rounded-[32px] lg:rounded-[36px] shadow-[0_30px_90px_rgba(0,0,0,0.65)] border-0 sm:border border-slate-700/30 flex flex-col lg:flex-row min-h-screen sm:min-h-[94vh] overflow-x-hidden lg:overflow-hidden">
         
-        {/* Left Vertical Dark Pill Sidebar */}
+        {/* Left Vertical Dark Pill Sidebar (Desktop) & Bottom Thumb Nav (Mobile) */}
         <ModernAppSidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -1121,40 +1140,40 @@ class HospitalPdfGenerator {
         />
 
         {/* Right Main Content Stage */}
-        <div className="flex-1 flex flex-col min-w-0 overflow-y-auto max-h-[calc(100vh-2rem)] p-3 sm:p-5 lg:p-6 text-slate-900">
+        <div className="flex-1 flex flex-col min-w-0 lg:overflow-y-auto lg:max-h-[calc(100vh-2rem)] p-2.5 sm:p-5 lg:p-6 pb-24 lg:pb-6 text-slate-900">
           
           {/* Top Bar within the frame */}
-          <header className="no-print bg-white/80 backdrop-blur-md rounded-2xl border border-slate-100 p-3 sm:p-4 mb-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <header className="no-print bg-white/90 backdrop-blur-md rounded-2xl border border-slate-200/80 p-2.5 sm:p-4 mb-3 sm:mb-4 flex items-center justify-between gap-2 shadow-xs">
             {/* Title & Month Button */}
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-rose-500 to-indigo-600 flex items-center justify-center text-white shadow-md shrink-0">
                 <Building2 className="w-4 h-4" />
               </div>
-              <div className="min-w-0 truncate">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-xs sm:text-sm font-extrabold text-slate-900 truncate max-w-[165px] sm:max-w-none">
                     {t.appTitle}
                   </h1>
                   <button
                     type="button"
                     onClick={() => setIsCreateMonthModalOpen(true)}
                     title="Changer de mois ou créer un nouveau mois"
-                    className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors shrink-0 shadow-xs"
+                    className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors shrink-0 shadow-xs"
                   >
                     <Calendar className="w-3 h-3 text-rose-500" />
                     <span>{config.guardMonthName || getCurrentCalendarMonthLabel()}</span>
                   </button>
                 </div>
-                <p className="text-[10.5px] text-slate-400 truncate">
+                <p className="hidden sm:block text-[10.5px] text-slate-400 truncate">
                   {config.unitTitle || t.appSubtitle} · Dr. Medjber Tami
                 </p>
               </div>
             </div>
 
             {/* Quick Actions & Navigation tabs */}
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              {/* Tab Pills */}
-              <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl text-xs font-semibold">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Desktop Tab Switcher (mobile uses bottom thumb nav) */}
+              <div className="hidden lg:flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl text-xs font-semibold">
                 <button
                   type="button"
                   onClick={() => setActiveTab('pdf_direct')}
@@ -1209,27 +1228,27 @@ class HospitalPdfGenerator {
                 </button>
               </div>
 
-              {/* Direct Print Button */}
+              {/* Direct Print Button (desktop/tablet) */}
               <button
                 type="button"
                 onClick={() => window.print()}
                 title={t.printCurrentView}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
+                className="hidden sm:inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
               >
                 <Printer className="w-3.5 h-3.5 text-rose-300" />
-                <span className="hidden sm:inline">Imprimer</span>
+                <span>Imprimer</span>
               </button>
 
-              {/* Direct PDF Export */}
+              {/* Direct PDF Export (desktop/tablet) */}
               <button
                 type="button"
                 onClick={handleDirectPdfDownload}
                 disabled={isExportingPdf}
                 title={t.exportPdfOnly}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
+                className="hidden sm:inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
+                <span>
                   {isExportingPdf
                     ? `${exportProgress.current}/${exportProgress.total}…`
                     : 'Export PDF'}
@@ -1241,7 +1260,7 @@ class HospitalPdfGenerator {
                 type="button"
                 onClick={() => setIsExportSelectionModalOpen(true)}
                 title="Exporter les tableaux au choix en PDF individuellement ou en lot"
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-amber-700" />
                 <span className="hidden sm:inline">Exporter au Choix...</span>
@@ -1252,10 +1271,10 @@ class HospitalPdfGenerator {
                 type="button"
                 onClick={() => handleOpenOrganizer('medical')}
                 title="Organiser et trier les tableaux (Équipe, Nom, Grade, Glisser-Déposer)"
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
+                className="hidden sm:inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
               >
                 <Layers className="w-3.5 h-3.5 text-sky-700" />
-                <span className="hidden sm:inline">Organiser</span>
+                <span>Organiser</span>
               </button>
 
               {/* Restore Seed */}
@@ -1263,7 +1282,7 @@ class HospitalPdfGenerator {
                 type="button"
                 onClick={() => setShowResetConfirm(true)}
                 title={t.resetDefaultData}
-                className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -1888,15 +1907,16 @@ class HospitalPdfGenerator {
 
             {/* Floating button for quick access to Column Widths Adjuster */}
             {!isColumnWidthsModalOpen && (
-              <div className="no-print fixed bottom-4 left-4 z-40">
+              <div className="no-print fixed bottom-20 left-3 lg:bottom-4 lg:left-4 z-40">
                 <button
                   type="button"
                   onClick={() => setIsColumnWidthsModalOpen(true)}
-                  className="group flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-slate-900/95 hover:bg-slate-800 text-amber-300 hover:text-white border border-amber-500/40 hover:border-amber-400 shadow-2xl backdrop-blur-md text-xs font-bold transition-all hover:scale-105 active:scale-95"
+                  className="group flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-full bg-slate-900/95 hover:bg-slate-800 text-amber-300 hover:text-white border border-amber-500/40 hover:border-amber-400 shadow-2xl backdrop-blur-md text-xs font-bold transition-all hover:scale-105 active:scale-95"
                   title="Ouvrir le panneau flottant pour régler les largeurs des colonnes (Nom, Grade, Équipe, etc.)"
                 >
                   <SlidersHorizontal className="w-4 h-4 text-amber-400 group-hover:rotate-45 transition-transform" />
-                  <span>Régler Largeurs Colonnes</span>
+                  <span className="hidden sm:inline">Régler Largeurs Colonnes</span>
+                  <span className="sm:hidden">Colonnes</span>
                 </button>
               </div>
             )}

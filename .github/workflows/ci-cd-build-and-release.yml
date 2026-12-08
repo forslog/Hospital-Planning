@@ -1,9 +1,15 @@
-name: CI/CD Build & Release (Android APK/AAB Signed + Windows Inno Setup EXE + Web Deploy)
+name: CI/CD Build & Release (Android APK/AAB + Windows Inno Setup EXE + Web Deploy)
 
 on:
   push:
     branches: [ "main", "master" ]
+    tags: [ "v*" ]
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Version de release (ex: 1.1.0, laisser vide pour auto)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -11,16 +17,71 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
+  group: "release-${{ github.ref }}"
   cancel-in-progress: false
 
 jobs:
   # ---------------------------------------------------------------------------
-  # JOB 1A : Build Web Application (Account-agnostic, works on any GitHub fork/account)
+  # JOB 0 : Resolve Version Metadata (Shared across Web, Android APK & Windows EXE)
+  # ---------------------------------------------------------------------------
+  resolve-version:
+    runs-on: ubuntu-latest
+    name: Resolve Release Version
+    outputs:
+      semver: ${{ steps.ver.outputs.semver }}
+      release_version: ${{ steps.ver.outputs.release_version }}
+      tag_name: ${{ steps.ver.outputs.tag_name }}
+      version_code: ${{ steps.ver.outputs.version_code }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Compute Version Strings
+        id: ver
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version || '1.1.0'")
+          if [ "$PKG_VER" = "0.0.0" ] || [ -z "$PKG_VER" ]; then
+            PKG_VER="1.1.0"
+          fi
+
+          INPUT_VER="${{ github.event.inputs.release_version }}"
+          REF_NAME="${{ github.ref_name }}"
+
+          if [ -n "$INPUT_VER" ]; then
+            CLEAN_VER="${INPUT_VER#v}"
+            SEMVER="${CLEAN_VER%%-*}"
+            RELEASE_VER="${CLEAN_VER}"
+            TAG_NAME="v${RELEASE_VER}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            CLEAN_VER="${REF_NAME#v}"
+            SEMVER="${CLEAN_VER%%-*}"
+            RELEASE_VER="${CLEAN_VER}"
+            TAG_NAME="${REF_NAME}"
+          else
+            SEMVER="${PKG_VER%%-*}"
+            RELEASE_VER="${SEMVER}-r${{ github.run_number }}"
+            TAG_NAME="v${RELEASE_VER}"
+          fi
+
+          # Android integer versionCode: major*100000 + minor*1000 + run_number
+          IFS='.' read -r MAJ MIN PAT <<< "${SEMVER}.0.0"
+          MAJ=${MAJ:-1}
+          MIN=${MIN:-1}
+          VERSION_CODE=$(( (MAJ * 100000) + (MIN * 1000) + ${{ github.run_number }} ))
+
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+          echo "release_version=${RELEASE_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Version -> semver=${SEMVER}, release_version=${RELEASE_VER}, tag=${TAG_NAME}, versionCode=${VERSION_CODE}"
+
+  # ---------------------------------------------------------------------------
+  # JOB 1A : Build Web Application
   # ---------------------------------------------------------------------------
   build-web:
     runs-on: ubuntu-latest
     name: Build Web Application
+    needs: [resolve-version]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -38,6 +99,7 @@ jobs:
 
       - name: Build Web Application
         env:
+          VITE_APP_VERSION: ${{ needs.resolve-version.outputs.release_version }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://yeswhmhlyjzjqcpawxbm.supabase.co' }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.PUBLISH_KEY || 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.PUBLISH_KEY || secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli' }}
@@ -56,12 +118,13 @@ jobs:
           path: 'dist'
 
   # ---------------------------------------------------------------------------
-  # JOB 1B : Deploy Web Application to GitHub Pages (New GitHub Account Ready)
+  # JOB 1B : Deploy Web Application to GitHub Pages
   # ---------------------------------------------------------------------------
   deploy-github-pages:
     runs-on: ubuntu-latest
     name: Deploy Web Page (GitHub Pages)
     needs: [build-web]
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -74,12 +137,12 @@ jobs:
         uses: actions/deploy-pages@v4
 
   # ---------------------------------------------------------------------------
-  # JOB 2 : Build Android APK & AAB (Signed with GitHub Secrets Keystore)
+  # JOB 2 : Build Versioned Android APK & AAB (Signed)
   # ---------------------------------------------------------------------------
   build-android-signed:
     runs-on: ubuntu-latest
-    name: Build Android Signed APK & AAB
-    needs: [build-web]
+    name: Build Android Versioned APK & AAB
+    needs: [resolve-version, build-web]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -89,7 +152,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Setup Java JDK 17
+      - name: Setup Java JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -105,12 +168,16 @@ jobs:
 
       - name: Build Web Assets for Mobile
         env:
+          VITE_APP_VERSION: ${{ needs.resolve-version.outputs.release_version }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://yeswhmhlyjzjqcpawxbm.supabase.co' }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.PUBLISH_KEY || 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.PUBLISH_KEY || secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli' }}
         run: npm run build
 
-      - name: Initialize Android Native Project (Capacitor)
+      - name: Initialize Android Native Project & Version (Capacitor)
+        env:
+          VERSION_NAME: ${{ needs.resolve-version.outputs.release_version }}
+          VERSION_CODE: ${{ needs.resolve-version.outputs.version_code }}
         run: |
           npx @capacitor/cli telemetry off || true
           npm install @capacitor/core @capacitor/cli @capacitor/android --save --legacy-peer-deps || true
@@ -130,6 +197,11 @@ jobs:
           npx cap add android || true
           npx cap copy android
           npx cap sync android
+
+          # Inject dynamic versionCode & versionName into android/app/build.gradle
+          sed -i "s/versionCode [0-9]\+/versionCode ${VERSION_CODE}/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/" android/app/build.gradle
+
           cat >> android/app/build.gradle << 'EOF'
 
           configurations.all {
@@ -138,41 +210,58 @@ jobs:
           }
           EOF
 
-      - name: Decode Android Keystore from GitHub Secrets
+      - name: Prepare Android Signing Keystore (Secret or CI Fallback)
+        id: keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.SIGNING_KEYSTORE_BASE64 || secrets.KEYSTORE }}
+          SECRET_KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Missing secret ANDROID_KEYSTORE_BASE64. Store the keystore (base64) in GitHub repository secrets."
-            exit 1
-          fi
           mkdir -p android/keystore
-          echo "$KEYSTORE_BASE64" | base64 -d > android/keystore/release.jks
-          echo "Keystore successfully decoded from GitHub Secrets."
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_KS_PASS" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASS" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/keystore/release.jks
+            echo "ks_pass=$SECRET_KS_PASS" >> "$GITHUB_ENV"
+            echo "key_alias=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "key_pass=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
+            echo "Using repository signing keystore from GitHub Secrets."
+          else
+            echo "::warning::Signing secrets not configured; generating temporary CI release keystore so installable signed APK/AAB can be built."
+            FALLBACK_PASS="EHAinElTurck2026Release"
+            keytool -genkeypair -v \
+              -keystore android/keystore/release.jks \
+              -alias eh-ain-el-turck \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$FALLBACK_PASS" -keypass "$FALLBACK_PASS" \
+              -dname "CN=EH Ain El Turck, OU=Rhumatologie, O=MSP Algerie, L=Ain El Turck, ST=Oran, C=DZ"
+            echo "ks_pass=$FALLBACK_PASS" >> "$GITHUB_ENV"
+            echo "key_alias=eh-ain-el-turck" >> "$GITHUB_ENV"
+            echo "key_pass=$FALLBACK_PASS" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Signed APK & AAB with Gradle
         working-directory: android
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Missing signing secrets. Set KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD in GitHub repository secrets."
-            exit 1
-          fi
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease \
             -Pandroid.injected.signing.store.file=$(pwd)/keystore/release.jks \
-            -Pandroid.injected.signing.store.password="${KEYSTORE_PASSWORD}" \
-            -Pandroid.injected.signing.key.alias="${KEY_ALIAS}" \
-            -Pandroid.injected.signing.key.password="${KEY_PASSWORD}"
+            -Pandroid.injected.signing.store.password="${ks_pass}" \
+            -Pandroid.injected.signing.key.alias="${key_alias}" \
+            -Pandroid.injected.signing.key.password="${key_pass}"
 
-      - name: Locate and Rename Artifacts
+      - name: Locate and Rename Versioned Android Artifacts
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.release_version }}
         run: |
           mkdir -p release-android
-          find android/app/build/outputs/apk -name "*.apk" -exec cp {} release-android/EH_AinElTurck_Plannings_v1.0.0_signed.apk \; || true
-          find android/app/build/outputs/bundle -name "*.aab" -exec cp {} release-android/EH_AinElTurck_Plannings_v1.0.0_signed.aab \; || true
+          APK_FILE=$(find android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          AAB_FILE=$(find android/app/build/outputs/bundle -name "*.aab" | head -n 1)
+          if [ -n "$APK_FILE" ]; then
+            cp "$APK_FILE" "release-android/EH_AinElTurck_Plannings_v${RELEASE_VERSION}.apk"
+          fi
+          if [ -n "$AAB_FILE" ]; then
+            cp "$AAB_FILE" "release-android/EH_AinElTurck_Plannings_v${RELEASE_VERSION}.aab"
+          fi
           ls -la release-android/
 
       - name: Upload Android Release Artifacts
@@ -183,12 +272,12 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------
-  # JOB 3 : Build Windows Installer EXE (Inno Setup)
+  # JOB 3 : Build Versioned Windows Installer EXE (Inno Setup + Native Launcher)
   # ---------------------------------------------------------------------------
   build-windows-inno-installer:
     runs-on: windows-latest
-    name: Build Windows Inno Setup EXE
-    needs: [build-web]
+    name: Build Windows Versioned Installer EXE
+    needs: [resolve-version, build-web]
     env:
       WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
@@ -208,17 +297,144 @@ jobs:
 
       - name: Build Web Application
         env:
+          VITE_APP_VERSION: ${{ needs.resolve-version.outputs.release_version }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://yeswhmhlyjzjqcpawxbm.supabase.co' }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.PUBLISH_KEY || 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.PUBLISH_KEY || secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || 'sb_publishable_KkYy32_VZUGq5vp8Qarllw_amgLEnli' }}
         run: npm run build
 
+      - name: Compile Native Windows Launcher EXE
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path windows-build | Out-Null
+          $launcherCs = @'
+          using System;
+          using System.Diagnostics;
+          using System.IO;
+          using System.Net;
+          using System.Net.Sockets;
+          using System.Text;
+          using System.Threading;
+          using System.Windows.Forms;
+
+          internal static class LauncherProgram
+          {
+              private static int FindFreePort()
+              {
+                  var tcp = new TcpListener(IPAddress.Loopback, 0);
+                  tcp.Start();
+                  int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+                  tcp.Stop();
+                  return port;
+              }
+
+              private static string GetMimeType(string ext)
+              {
+                  switch (ext.ToLowerInvariant())
+                  {
+                      case ".html": return "text/html; charset=utf-8";
+                      case ".js":
+                      case ".mjs": return "application/javascript; charset=utf-8";
+                      case ".css": return "text/css; charset=utf-8";
+                      case ".json": return "application/json; charset=utf-8";
+                      case ".svg": return "image/svg+xml";
+                      case ".png": return "image/png";
+                      case ".jpg":
+                      case ".jpeg": return "image/jpeg";
+                      case ".ico": return "image/x-icon";
+                      case ".woff2": return "font/woff2";
+                      case ".woff": return "font/woff";
+                      default: return "application/octet-stream";
+                  }
+              }
+
+              [STAThread]
+              private static void Main()
+              {
+                  string appDir = AppDomain.CurrentDomain.BaseDirectory;
+                  string distDir = Path.Combine(appDir, "resources", "app", "dist");
+                  if (!Directory.Exists(distDir))
+                  {
+                      MessageBox.Show("Dossier d'application introuvable: " + distDir, "EH Ain El Turck Plannings", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                      return;
+                  }
+
+                  int port = FindFreePort();
+                  string baseUrl = "http://127.0.0.1:" + port + "/";
+                  var listener = new HttpListener();
+                  listener.Prefixes.Add(baseUrl);
+                  listener.Start();
+
+                  var serverThread = new Thread(() =>
+                  {
+                      while (listener.IsListening)
+                      {
+                          try
+                          {
+                              var ctx = listener.GetContext();
+                              ThreadPool.QueueUserWorkItem(_ =>
+                              {
+                                  try
+                                  {
+                                      string rel = (ctx.Request.Url.AbsolutePath ?? "/").TrimStart('/');
+                                      if (string.IsNullOrEmpty(rel)) rel = "index.html";
+                                      string candidate = Path.GetFullPath(Path.Combine(distDir, rel.Replace('/', Path.DirectorySeparatorChar)));
+                                      if (!candidate.StartsWith(Path.GetFullPath(distDir), StringComparison.OrdinalIgnoreCase) || !File.Exists(candidate))
+                                      {
+                                          candidate = Path.Combine(distDir, "index.html");
+                                      }
+                                      byte[] data = File.ReadAllBytes(candidate);
+                                      ctx.Response.ContentType = GetMimeType(Path.GetExtension(candidate));
+                                      ctx.Response.ContentLength64 = data.Length;
+                                      ctx.Response.OutputStream.Write(data, 0, data.Length);
+                                  }
+                                  catch { }
+                                  finally
+                                  {
+                                      try { ctx.Response.OutputStream.Close(); } catch { }
+                                  }
+                              });
+                          }
+                          catch { break; }
+                      }
+                  });
+                  serverThread.IsBackground = true;
+                  serverThread.Start();
+
+                  try
+                  {
+                      var edgePsi = new ProcessStartInfo("msedge.exe", "--app=" + baseUrl) { UseShellExecute = true };
+                      Process p = Process.Start(edgePsi);
+                      if (p != null) p.WaitForExit();
+                  }
+                  catch
+                  {
+                      Process.Start(new ProcessStartInfo(baseUrl) { UseShellExecute = true });
+                      Application.Run();
+                  }
+                  finally
+                  {
+                      try { listener.Stop(); } catch { }
+                  }
+              }
+          }
+          '@
+          $csPath = Join-Path $env:RUNNER_TEMP "LauncherProgram.cs"
+          Set-Content -Path $csPath -Value $launcherCs -Encoding UTF8
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /win32icon:public\icon.ico /reference:System.Windows.Forms.dll /out:windows-build\EH_AinElTurck_Plannings.exe $csPath
+          if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
+
       - name: Install Inno Setup
         run: choco install innosetup -y
 
-      - name: Compile Inno Setup Script
+      - name: Compile Versioned Inno Setup Installer
+        env:
+          SEMVER: ${{ needs.resolve-version.outputs.semver }}
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.release_version }}
         run: |
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows-installer.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:SEMVER" "/DMyAppReleaseVersion=$env:RELEASE_VERSION" windows-installer.iss
 
       - name: Sign Windows Installer (Code Signing Certificate)
         if: env.WINDOWS_CERTIFICATE != ''
@@ -247,12 +463,13 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------
-  # JOB 4 : Create GitHub Release with All Packages (APK, AAB, EXE)
+  # JOB 4 : Create Versioned GitHub Release with EXE Installer & Android APK/AAB
   # ---------------------------------------------------------------------------
   create-github-release:
     runs-on: ubuntu-latest
-    name: Publish Release Packages
-    needs: [build-android-signed, build-windows-inno-installer]
+    name: Publish Versioned GitHub Release
+    needs: [resolve-version, build-android-signed, build-windows-inno-installer]
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -278,12 +495,11 @@ jobs:
           sha256sum * > SHA256SUMS.txt || true
           ls -la
 
-      - name: Create GitHub Release
+      - name: Create Versioned GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         with:
-          tag_name: v1.0.0-${{ github.run_number }}
-          name: "Release v1.0.0 — EH Ain El Turck (Plannings & Activité)"
+          tag_name: ${{ needs.resolve-version.outputs.tag_name }}
+          name: "Release ${{ needs.resolve-version.outputs.tag_name }} — EH Ain El Turck (Plannings & Activité)"
           draft: false
           prerelease: false
           generate_release_notes: true
