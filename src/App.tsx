@@ -107,6 +107,7 @@ import { PdfDirectStudioView } from './components/PdfDirectStudioView';
 import {
   syncActiveMonthToSupabase,
   pullSnapshotFromSupabase,
+  mapSupabaseLeaveRows,
   isSupabaseConfigured,
   getSupabaseConfig,
   STORAGE_KEY_SUPABASE,
@@ -146,10 +147,20 @@ export default function App() {
 
       let updatedLocal = false;
 
+      const collectedLeaves = mapSupabaseLeaveRows(result.leaveRows || []);
+
       if (Array.isArray(result.additionalSnapshots) && result.additionalSnapshots.length > 0) {
         for (const snap of result.additionalSnapshots) {
           if (snap?.config && Array.isArray(snap?.staffBox)) {
             objectBoxStore.updateActiveMonthInHistorySilently(snap);
+            if (Array.isArray(snap.config.staffLeaves)) {
+              collectedLeaves.push(...snap.config.staffLeaves);
+            }
+            for (const s of snap.staffBox) {
+              if (Array.isArray(s?.leaves)) {
+                collectedLeaves.push(...s.leaves);
+              }
+            }
           }
         }
       }
@@ -193,23 +204,6 @@ export default function App() {
             ...(typeof r.nb_notice === 'string' ? { nbNotice: r.nb_notice } : {}),
           });
         }
-        if (Array.isArray(result.leaveRows) && result.leaveRows.length > 0) {
-          objectBoxStore.updateConfig({
-            staffLeaves: result.leaveRows.map((l: any) => ({
-              id: l.id,
-              staffId: l.staff_id,
-              staffName: l.staff_name,
-              category: l.category,
-              leaveCode: l.leave_code,
-              leaveLabel: l.leave_label,
-              startDate: l.start_date,
-              endDate: l.end_date,
-              durationDays: l.duration_days,
-              isMergedSpan: !!l.is_merged_span,
-              datesText: l.dates_text || '',
-            })),
-          });
-        }
         result.staffRows.forEach((row: any) => {
           objectBoxStore.putStaff({
             id: row.id,
@@ -231,8 +225,14 @@ export default function App() {
         updatedLocal = true;
       }
 
+      if (collectedLeaves.length > 0) {
+        objectBoxStore.mergeExternalStaffLeaves(collectedLeaves);
+        updatedLocal = true;
+      }
+
       if (updatedLocal) {
         objectBoxStore.ensureCurrentMonthActive();
+        objectBoxStore.applyPersistedLeavesToActiveMonth();
         if (result.lastSyncedAt) {
           try {
             const supaCfg = getSupabaseConfig();
@@ -698,6 +698,9 @@ export default function App() {
       repeatCycleAcrossMonth,
       targetMonthName
     );
+    if (isSupabaseConfigured()) {
+      void syncActiveMonthToSupabase(objectBoxStore.getSnapshot());
+    }
     const hasEdits = customOverrides && Object.keys(customOverrides).length > 0;
     showToast(
       periodRange

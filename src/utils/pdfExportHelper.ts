@@ -64,7 +64,7 @@ async function captureSheet(
       clonedEl
         .querySelectorAll<HTMLElement>('.editable-pdf-text, [data-editable-pdf="true"]')
         .forEach((node) => {
-          node.style.display = 'inline-block';
+          node.style.display = node.classList.contains('block') ? 'block' : 'inline-block';
           node.style.visibility = 'visible';
           node.style.opacity = '1';
         });

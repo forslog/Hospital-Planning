@@ -39,6 +39,7 @@ import {
   testSupabaseConnection,
   syncActiveMonthToSupabase,
   pullSnapshotFromSupabase,
+  mapSupabaseLeaveRows,
 } from '../utils/supabaseSyncHelper';
 
 export const SupabaseSyncPanel: React.FC<{
@@ -406,12 +407,35 @@ ON CONFLICT (id) DO UPDATE SET
     setTestResult(null);
 
     try {
-      const result = await pullSnapshotFromSupabase(config, (msg) => setSyncProgress(msg));
+      const result = await pullSnapshotFromSupabase(config, (msg) => setSyncProgress(msg), {
+        preferredMonthName: getCurrentCalendarMonthLabel(),
+      });
       setSyncProgress(null);
+
+      const collectedLeaves = mapSupabaseLeaveRows(result.leaveRows || []);
+      if (Array.isArray(result.additionalSnapshots)) {
+        for (const snap of result.additionalSnapshots) {
+          if (snap?.config && Array.isArray(snap?.staffBox)) {
+            objectBoxStore.updateActiveMonthInHistorySilently(snap);
+            if (Array.isArray(snap.config.staffLeaves)) {
+              collectedLeaves.push(...snap.config.staffLeaves);
+            }
+            for (const s of snap.staffBox) {
+              if (Array.isArray(s?.leaves)) {
+                collectedLeaves.push(...s.leaves);
+              }
+            }
+          }
+        }
+      }
 
       if (result.success && result.snapshotData) {
         const ok = objectBoxStore.importJsonSnapshot(JSON.stringify(result.snapshotData));
         if (ok) {
+          if (collectedLeaves.length > 0) {
+            objectBoxStore.mergeExternalStaffLeaves(collectedLeaves);
+          }
+          objectBoxStore.applyPersistedLeavesToActiveMonth();
           if (result.lastSyncedAt) saveConfig({ lastSyncedAt: result.lastSyncedAt });
           setTestResult({
             success: true,
@@ -437,9 +461,14 @@ ON CONFLICT (id) DO UPDATE SET
             weeklySchedule: row.weekly_schedule,
             dailyActivity: row.daily_activity,
             maternityLeave: row.maternity_leave || undefined,
+            leaves: Array.isArray(row.leaves) ? row.leaves : undefined,
           };
           objectBoxStore.putStaff({ ...mappedStaff, id: row.id } as StaffEntity);
         });
+        if (collectedLeaves.length > 0) {
+          objectBoxStore.mergeExternalStaffLeaves(collectedLeaves);
+        }
+        objectBoxStore.applyPersistedLeavesToActiveMonth();
         if (result.lastSyncedAt) saveConfig({ lastSyncedAt: result.lastSyncedAt });
         setTestResult({
           success: true,

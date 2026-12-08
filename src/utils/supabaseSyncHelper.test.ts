@@ -12,6 +12,7 @@ import {
   isSecretSupabaseKey,
   DEFAULT_SUPABASE_URL,
   DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+  mapSupabaseLeaveRows,
 } from './supabaseSyncHelper';
 import { objectBoxStore } from '../db/objectboxEngine';
 
@@ -90,3 +91,32 @@ test('isMissingTableError and buildLegacyPlanningConfigPayload handle existing S
   assert.equal(legacyPayload.payload.kind, 'objectbox_web_snapshot');
   assert.equal(legacyPayload.payload.snapshot_data, snapshot);
 });
+
+test('mapSupabaseLeaveRows normalizes snake_case staff_leaves rows into StaffLeaveRecord', () => {
+  const mapped = mapSupabaseLeaveRows([
+    {
+      id: 'leave_15_1',
+      staff_id: 15,
+      staff_name: 'Bakhouche Kheira',
+      leave_code: 'MAT',
+      leave_label: 'Congé de Maternité',
+      start_date: '2026-11-25T00:00:00Z',
+      end_date: '2027-04-26',
+      duration_days: 153,
+      is_merged_span: true,
+      dates_text: '25/11/2026 au 26/04/2027',
+    },
+    { invalid: true },
+  ]);
+
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].id, 'leave_15_1');
+  assert.equal(mapped[0].staffId, 15);
+  assert.equal(mapped[0].staffName, 'Bakhouche Kheira');
+  assert.equal(mapped[0].leaveCode, 'MAT');
+  assert.equal(mapped[0].startDate, '2026-11-25');
+  assert.equal(mapped[0].endDate, '2027-04-26');
+  assert.equal(mapped[0].isMergedSpan, true);
+  assert.equal(mapped[0].datesText, '25/11/2026 au 26/04/2027');
+});
+

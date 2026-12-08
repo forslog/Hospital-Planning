@@ -748,17 +748,19 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                             onOpenMaternityModal(staff);
                           }
                         }}
-                        className={`border border-[#CCCCCC] bg-white text-black font-semibold text-[13px] text-center align-middle px-2 select-none tracking-normal ${
+                        className={`border border-[#CCCCCC] bg-white text-black font-semibold text-center align-middle px-1 select-none tracking-normal overflow-hidden ${
+                          spanCount <= 4 ? 'text-[9.5px]' : spanCount <= 8 ? 'text-[11px]' : 'text-[13px]'
+                        } ${
                           !readOnly ? 'cursor-pointer hover:bg-rose-50' : ''
                         }`}
                         title={`Congé de Maternité (Jours ${matSpan.startDay} à ${matSpan.endDay}) - Cellule fusionnée`}
                       >
-                        <div className="flex items-center justify-center gap-1.5 py-0.5">
-                          <span className="font-semibold text-black tracking-normal">
+                        <div className="flex items-center justify-center gap-1 py-0.5 max-w-full overflow-hidden">
+                          <span className="font-semibold text-black tracking-normal leading-tight break-words max-w-full">
                             {matSpan.label || 'Congé de Maternité'}
                           </span>
-                          {!readOnly && (
-                            <span className="no-print text-[9px] text-rose-700 bg-rose-100 font-normal px-1 py-0.2 rounded border border-rose-200">
+                          {!readOnly && spanCount >= 6 && (
+                            <span className="no-print text-[9px] text-rose-700 bg-rose-100 font-normal px-1 py-0.2 rounded border border-rose-200 shrink-0">
                               J{matSpan.startDay}-J{matSpan.endDay}
                             </span>
                           )}
@@ -1033,7 +1035,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-1 flex justify-center">
                     <button
                       type="button"
@@ -1179,7 +1181,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-1 flex justify-center">
                     <button
                       type="button"
@@ -1326,8 +1328,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
-                  <div className="no-print mt-0.5 flex justify-center">
+                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                  <div className="no-print mt-1 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       onClick={() => onToggleTableModificatif('pdf2Page3')}
@@ -1341,6 +1343,17 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                       <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf2Page3') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                       <span>Modificatif : {isTableModificatif(config, 'pdf2Page3') ? 'Oui' : 'Non'}</span>
                     </button>
+                    {purePdfMode && onOpenGuardRotationModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenGuardRotationModal}
+                        title="Gérer la rotation des équipes (période ou perpétuelle)"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-sans font-bold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-300 shadow-2xs transition-colors"
+                      >
+                        <Repeat className="w-3 h-3 text-sky-700" />
+                        <span>Rotation des Équipes</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1362,10 +1375,10 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                 onOpenMaternityModal={onOpenMaternityModal}
               />
 
-              {!purePdfMode && !readOnly && chunkIdx === paramedicalGuardChunks.length - 1 && (
+              {!readOnly && chunkIdx === paramedicalGuardChunks.length - 1 && (
                 <div className="no-print mt-1.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    {onOpenMaternityModal && (
+                    {!purePdfMode && onOpenMaternityModal && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1394,28 +1407,30 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onAddStaff({
-                        fullName: 'Nouvel Agent 16h',
-                        category: 'paramedical_guard',
-                        rolePortrait: 'ATS',
-                        gradeLandscape: 'ATS',
-                        obsPortrait: '',
-                        horaireBlock: '16h',
-                        teamGroup: 'A',
-                        portraitOrder: paramedicalGuardRows.length + 1,
-                        landscapeOrder: paramedicalGuardRows.length + 1,
-                        weeklySchedule: { ...emptyWeekly },
-                        dailyActivity: buildGuard16hActivity('A'),
-                      })
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-sans font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Ajouter ligne</span>
-                  </button>
+                  {!purePdfMode && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAddStaff({
+                          fullName: 'Nouvel Agent 16h',
+                          category: 'paramedical_guard',
+                          rolePortrait: 'ATS',
+                          gradeLandscape: 'ATS',
+                          obsPortrait: '',
+                          horaireBlock: '16h',
+                          teamGroup: 'A',
+                          portraitOrder: paramedicalGuardRows.length + 1,
+                          landscapeOrder: paramedicalGuardRows.length + 1,
+                          weeklySchedule: { ...emptyWeekly },
+                          dailyActivity: buildGuard16hActivity('A'),
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-sans font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Ajouter ligne</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1504,7 +1519,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     </span>
                   )}
                 </h2>
-                {!purePdfMode && !readOnly && onToggleTableModificatif && chunkIdx === 0 && (
+                {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
                   <div className="no-print mt-1 flex justify-center">
                     <button
                       type="button"

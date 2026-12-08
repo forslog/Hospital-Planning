@@ -7,8 +7,76 @@
 import {
   ObjectBoxDatabaseSnapshot,
   StaffEntity,
+  StaffLeaveRecord,
   getCurrentCalendarMonthLabel,
 } from '../db/objectboxEngine';
+
+export function mapSupabaseLeaveRows(rows: any[]): StaffLeaveRecord[] {
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((l) => l && (l.staff_id || l.staffId) && (l.start_date || l.startDate) && (l.end_date || l.endDate))
+    .map((l) => ({
+      id: String(l.id || `leave_${l.staff_id || l.staffId}_${l.start_date || l.startDate}`),
+      staffId: Number(l.staff_id ?? l.staffId),
+      staffName: l.staff_name ?? l.staffName ?? '',
+      category: l.category ?? undefined,
+      leaveCode: String(l.leave_code ?? l.leaveCode ?? 'C'),
+      leaveLabel: String(l.leave_label ?? l.leaveLabel ?? 'Congé'),
+      startDate: String(l.start_date ?? l.startDate).slice(0, 10),
+      endDate: String(l.end_date ?? l.endDate).slice(0, 10),
+      durationDays: Number(l.duration_days ?? l.durationDays ?? 1),
+      isMergedSpan: Boolean(l.is_merged_span ?? l.isMergedSpan),
+      datesText: String(l.dates_text ?? l.datesText ?? ''),
+      createdAt: l.created_at ?? l.createdAt ?? undefined,
+    }));
+}
+
+async function fetchCloudStaffLeaves(
+  cleanUrl: string,
+  headers: Record<string, string>,
+  staffTableName = 'staff_members'
+): Promise<any[]> {
+  try {
+    const res = await fetch(`${cleanUrl}/rest/v1/staff_leaves?select=*`, { headers });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        return data;
+      }
+    }
+  } catch {
+    // ignore if staff_leaves table is not present
+  }
+
+  // Fallback: collect embedded leaves inside staff_members if available
+  try {
+    const staffRes = await fetch(
+      `${cleanUrl}/rest/v1/${staffTableName}?select=id,full_name,category,leaves`,
+      { headers }
+    );
+    if (staffRes.ok) {
+      const rows = await staffRes.json();
+      if (Array.isArray(rows)) {
+        const extracted: any[] = [];
+        for (const r of rows) {
+          if (Array.isArray(r?.leaves)) {
+            for (const l of r.leaves) {
+              extracted.push({
+                ...l,
+                staff_id: l.staffId ?? r.id,
+                staff_name: l.staffName ?? r.full_name,
+              });
+            }
+          }
+        }
+        return extracted;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
 
 export const STORAGE_KEY_SUPABASE = 'eh_ain_el_turck_supabase_config_v2';
 export const DEFAULT_SUPABASE_URL = 'https://yeswhmhlyjzjqcpawxbm.supabase.co';
@@ -479,8 +547,17 @@ export async function syncActiveMonthToSupabase(
       }
     }
 
-    // 4. Synchroniser les congés nominatifs dans staff_leaves si présents
-    const leaves = snapshot.config.staffLeaves || [];
+    // 4. Synchroniser les congés nominatifs dans staff_leaves si présents (config + embedded staff.leaves)
+    const leafMap = new Map<string, StaffLeaveRecord>();
+    for (const s of snapshot.staffBox || []) {
+      for (const l of s.leaves || []) {
+        if (l?.id) leafMap.set(l.id, l);
+      }
+    }
+    for (const l of snapshot.config.staffLeaves || []) {
+      if (l?.id) leafMap.set(l.id, l);
+    }
+    const leaves = Array.from(leafMap.values());
     if (leaves.length > 0) {
       onProgress?.(`Envoi des ${leaves.length} congés nominatifs...`);
       const leaveRows = leaves.map((l) => ({
@@ -570,9 +647,16 @@ export async function pullSnapshotFromSupabase(
 
   try {
     onProgress?.('Téléchargement des données distantes depuis Supabase...');
+    const staffTable = cfg.tableNameStaff || 'staff_members';
+    // Récupérer les congés nominatifs en parallèle pour garantir leur présence quel que soit le snapshot restauré
+    const cloudLeavesPromise = fetchCloudStaffLeaves(cleanUrl, headers, staffTable);
+
     // 1. Vérifier objectbox_sync_snapshots (récupère les derniers instantanés disponibles)
     const snapUrl = `${cleanUrl}/rest/v1/${cfg.tableNameSnapshots || 'objectbox_sync_snapshots'}?select=*&order=updated_at.desc&limit=12`;
-    const snapRes = await fetch(snapUrl, { headers });
+    const [snapRes, cloudLeaveRows] = await Promise.all([
+      fetch(snapUrl, { headers }),
+      cloudLeavesPromise,
+    ]);
 
     if (snapRes.ok) {
       const snapData = await snapRes.json();
@@ -590,6 +674,7 @@ export async function pullSnapshotFromSupabase(
             success: true,
             snapshotData: chosen.snapshot_data,
             additionalSnapshots: validSnaps.map((s: any) => s.snapshot_data),
+            leaveRows: cloudLeaveRows,
             matchedPreferredMonth: Boolean(preferredRow),
             lastSyncedAt: nowStr,
             message: '✅ Données distantes Supabase chargées et synchronisées dans ObjectBox !',
@@ -626,6 +711,7 @@ export async function pullSnapshotFromSupabase(
             success: true,
             snapshotData: chosen.payload.snapshot_data,
             additionalSnapshots: validRows.map((r: any) => r.payload.snapshot_data),
+            leaveRows: cloudLeaveRows,
             matchedPreferredMonth: Boolean(preferredRow),
             lastSyncedAt: nowStr,
             message: `✅ Instantané « ${chosen.name || 'Planning'} » restauré depuis Supabase (planning_configurations) !`,

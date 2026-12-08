@@ -378,6 +378,217 @@ export function getStaffMaternitySpan(
   return null;
 }
 
+const WORKING_SHIFT_VALUES_LOWER = new Set(['jour', 'nuit', 're', 'g', 'n', 'f', '']);
+
+/**
+ * Indique si une valeur de cellule quotidienne correspond à un congé (CA, C, CM, MAT, Congé de Maternité, etc.)
+ * plutôt qu'à un poste de travail normal (Jour, Nuit, RE, G, N, F).
+ */
+export function isLeaveShiftValue(val?: string, leaveTypes?: LeaveTypeItem[]): boolean {
+  const trimmed = (val || '').trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (WORKING_SHIFT_VALUES_LOWER.has(lower)) return false;
+
+  if (leaveTypes && leaveTypes.some((lt) => {
+    const codeLower = (lt.code || '').trim().toLowerCase();
+    return codeLower && !WORKING_SHIFT_VALUES_LOWER.has(codeLower) && (codeLower === lower || (lt.label || '').trim().toLowerCase() === lower);
+  })) {
+    return true;
+  }
+
+  return true;
+}
+
+/**
+ * Extrait une plage de dates DD/MM/YYYY ... DD/MM/YYYY vers ISO YYYY-MM-DD depuis un texte OBS.
+ */
+export function parseFrenchDateRangeFromText(text?: string): { startDate: string; endDate: string } | null {
+  if (!text) return null;
+  const match = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*(?:au|-|->)\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i);
+  if (!match) return null;
+  const sDay = match[1].padStart(2, '0');
+  const sMonth = match[2].padStart(2, '0');
+  const sYear = match[3];
+  const eDay = match[4].padStart(2, '0');
+  const eMonth = match[5].padStart(2, '0');
+  const eYear = match[6];
+  return {
+    startDate: `${sYear}-${sMonth}-${sDay}`,
+    endDate: `${eYear}-${eMonth}-${eDay}`,
+  };
+}
+
+export function formatObsLeaveMention(leaveCode: string, leaveLabel: string, datesText: string): string {
+  const isMaternity =
+    /maternit/i.test(leaveLabel || '') ||
+    /maternit/i.test(leaveCode || '') ||
+    leaveCode === 'MAT' ||
+    leaveCode === 'M';
+  const cleanDates = (datesText || '').trim();
+  if (isMaternity) {
+    return cleanDates ? `CONGÉ de MATERNITÉ. ${cleanDates}` : 'CONGÉ de MATERNITÉ';
+  }
+  const title = (leaveLabel || leaveCode || 'Congé').trim();
+  return cleanDates ? `${title}. ${cleanDates}` : title;
+}
+
+function normalizeStaffKey(name?: string): string {
+  return (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function deduplicateLeaveRecords(records: StaffLeaveRecord[], deletedIds?: Set<string>): StaffLeaveRecord[] {
+  const byId = new Map<string, StaffLeaveRecord>();
+  for (const r of records) {
+    if (!r || !r.id || deletedIds?.has(r.id)) continue;
+    byId.set(r.id, r);
+  }
+  const byKey = new Map<string, StaffLeaveRecord>();
+  for (const r of byId.values()) {
+    const key = `${r.staffId || normalizeStaffKey(r.staffName)}::${r.startDate}::${r.endDate}::${r.leaveCode}`;
+    const prev = byKey.get(key);
+    if (!prev || (r.createdAt || '') >= (prev.createdAt || '')) {
+      byKey.set(key, r);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+/**
+ * Applique l'ensemble des congés persistés (multi-mois, maternité, Supabase) sur un snapshot donné
+ * en mettant à jour les cellules journalières (Paysage), les fusions maternité et la colonne OBS (Portrait).
+ */
+export function applyPersistedLeavesToSnapshot(
+  snap: ObjectBoxDatabaseSnapshot,
+  externalLeaves: StaffLeaveRecord[] = [],
+  deletedIds?: Set<string>
+): ObjectBoxDatabaseSnapshot {
+  if (!snap || !snap.config || !Array.isArray(snap.staffBox)) return snap;
+
+  const currentMonth = parseCurrentMonthYear(snap.config.guardMonthName);
+  const daysColumns = snap.config.daysColumns || buildDaysColumnsForMonth(currentMonth.year, currentMonth.monthIndex);
+
+  const staffEmbeddedLeaves: StaffLeaveRecord[] = [];
+  for (const s of snap.staffBox) {
+    if (Array.isArray(s.leaves)) {
+      staffEmbeddedLeaves.push(...s.leaves);
+    }
+  }
+
+  const allLeaves = deduplicateLeaveRecords(
+    [...externalLeaves, ...(snap.config.staffLeaves || []), ...staffEmbeddedLeaves],
+    deletedIds
+  );
+
+  const nextStaff = snap.staffBox.map((staff) => {
+    const staffKey = normalizeStaffKey(staff.fullName);
+    const staffLeaves = allLeaves.filter(
+      (l) => l.staffId === staff.id || (l.staffName && normalizeStaffKey(l.staffName) === staffKey)
+    );
+
+    const nextDaily = { ...(staff.dailyActivity || {}) };
+    let nextMaternity = staff.maternityLeave ? { ...staff.maternityLeave } : undefined;
+    let nextObs = staff.obsPortrait || '';
+    let changed = false;
+
+    for (const leave of staffLeaves) {
+      const overlap = calculateMonthDateOverlap(
+        leave.startDate,
+        leave.endDate,
+        currentMonth.year,
+        currentMonth.monthIndex
+      );
+      if (!overlap) continue;
+
+      const isMat =
+        leave.isMergedSpan ||
+        /maternit/i.test(leave.leaveLabel || '') ||
+        /maternit/i.test(leave.leaveCode || '') ||
+        leave.leaveCode === 'MAT' ||
+        leave.leaveCode === 'M';
+
+      const cellValue =
+        leave.leaveCode === 'MAT' || /maternit/i.test(leave.leaveLabel || '')
+          ? leave.leaveLabel || 'Congé de Maternité'
+          : leave.leaveCode || 'C';
+
+      for (let d = overlap.startDay; d <= overlap.endDay; d++) {
+        if (nextDaily[d] !== cellValue) {
+          nextDaily[d] = cellValue;
+          changed = true;
+        }
+      }
+
+      if (isMat) {
+        nextMaternity = {
+          startDay: overlap.startDay,
+          endDay: overlap.endDay,
+          label: leave.leaveLabel || 'Congé de Maternité',
+          datesText: leave.datesText || nextMaternity?.datesText || '',
+        };
+        changed = true;
+      }
+
+      const mention = formatObsLeaveMention(leave.leaveCode, leave.leaveLabel, leave.datesText);
+      const obsLower = nextObs.toLowerCase();
+      if (
+        !nextObs.trim() ||
+        obsLower === '08h-16h' ||
+        (leave.datesText && !obsLower.includes(leave.datesText.toLowerCase()))
+      ) {
+        if (mention && nextObs !== mention) {
+          nextObs = mention;
+          changed = true;
+        }
+      }
+    }
+
+    // Assurer aussi que tout maternityLeave déjà défini sur l'agent reste appliqué sur dailyActivity & obsPortrait
+    if (nextMaternity && nextMaternity.startDay > 0 && nextMaternity.endDay >= nextMaternity.startDay) {
+      const maxDay = daysColumns.length > 0 ? daysColumns[daysColumns.length - 1].day : 31;
+      const safeStart = Math.max(1, nextMaternity.startDay);
+      const safeEnd = Math.min(maxDay, nextMaternity.endDay);
+      const matLabel = nextMaternity.label || 'Congé de Maternité';
+      for (let d = safeStart; d <= safeEnd; d++) {
+        if (nextDaily[d] !== matLabel) {
+          nextDaily[d] = matLabel;
+          changed = true;
+        }
+      }
+      if (!nextObs.trim() && nextMaternity.datesText) {
+        nextObs = formatObsLeaveMention('MAT', matLabel, nextMaternity.datesText);
+        changed = true;
+      }
+    }
+
+    if (!changed && (!staffLeaves.length || (staff.leaves?.length || 0) === staffLeaves.length)) {
+      return staff;
+    }
+
+    return {
+      ...staff,
+      dailyActivity: nextDaily,
+      maternityLeave: nextMaternity,
+      obsPortrait: nextObs,
+      leaves: staffLeaves.length > 0 ? staffLeaves : staff.leaves,
+    };
+  });
+
+  return {
+    ...snap,
+    config: {
+      ...snap.config,
+      staffLeaves: allLeaves,
+    },
+    staffBox: nextStaff,
+  };
+}
+
 export const FRENCH_MONTH_NAMES = [
   'Janvier',
   'Février',
@@ -1632,10 +1843,13 @@ export class ObjectBoxLocalStore {
               staff.gradeLandscape = staff.gradeLandscape.replace(/\r?\n+/g, ' ').trim();
               hasNormalized = true;
             }
-            // If currently October 2026, ensure maternity leave is removed for Bakhouche Sarra per official PDF
+            // Preserve explicit Octobre 2026 baseline behavior only when no persisted leave record exists
             if (
               staff.fullName.toLowerCase().includes('bakhouche') &&
-              parsed.config?.guardMonthName?.includes('Octobre')
+              parsed.config?.guardMonthName?.includes('Octobre') &&
+              !(parsed.config?.staffLeaves || []).some(
+                (l) => l.staffId === staff.id && l.startDate <= '2026-10-31' && l.endDate >= '2026-10-01'
+              )
             ) {
               delete staff.maternityLeave;
               staff.obsPortrait = '';
@@ -1802,13 +2016,23 @@ export class ObjectBoxLocalStore {
     const idx = this.snapshot.staffBox.findIndex((s) => s.id === staffId);
     if (idx === -1) return;
     const staff = this.snapshot.staffBox[idx];
+    const currentMonth = parseCurrentMonthYear(this.snapshot.config.guardMonthName);
 
     const nextActivity = { ...staff.dailyActivity };
     for (let d = startDay; d <= endDay; d++) {
       nextActivity[d] = label;
     }
 
-    const obsString = `CONGÉ de MATERNITÉ. ${datesText}`;
+    const obsString = formatObsLeaveMention('MAT', label, datesText);
+    const parsedRange = parseFrenchDateRangeFromText(datesText);
+    const fallbackStartDate = `${currentMonth.year}-${String(currentMonth.monthIndex + 1).padStart(2, '0')}-${String(Math.max(1, startDay)).padStart(2, '0')}`;
+    const fallbackEndDate = `${currentMonth.year}-${String(currentMonth.monthIndex + 1).padStart(2, '0')}-${String(Math.max(startDay, endDay)).padStart(2, '0')}`;
+    const startDate = parsedRange?.startDate || fallbackStartDate;
+    const endDate = parsedRange?.endDate || fallbackEndDate;
+    const durationDays = Math.max(
+      1,
+      Math.round((Date.parse(endDate) - Date.parse(startDate)) / 86400000) + 1
+    );
 
     const updated: StaffEntity = {
       ...staff,
@@ -1825,7 +2049,20 @@ export class ObjectBoxLocalStore {
     const nextBox = [...this.snapshot.staffBox];
     nextBox[idx] = updated;
     this.snapshot.staffBox = nextBox;
-    this.notify();
+
+    // Persister également en tant que StaffLeaveRecord pour survie aux rotations et changements de mois
+    this.saveStaffLeaveRecord({
+      staffId,
+      staffName: staff.fullName,
+      category: staff.category,
+      leaveCode: label || 'Congé de Maternité',
+      leaveLabel: label || 'Congé de Maternité',
+      startDate,
+      endDate,
+      durationDays,
+      isMergedSpan: true,
+      datesText,
+    });
   }
 
   removeMaternityLeave(staffId: number): void {
@@ -1840,10 +2077,32 @@ export class ObjectBoxLocalStore {
       }
     }
 
+    // Supprimer les enregistrements maternité associés
+    const allLeaves = this.getAllStaffLeaves();
+    const matIds = new Set(
+      allLeaves
+        .filter(
+          (l) =>
+            (l.staffId === staffId || (l.staffName && normalizeStaffKey(l.staffName) === normalizeStaffKey(staff.fullName))) &&
+            (l.isMergedSpan || /maternit/i.test(l.leaveLabel || '') || /maternit/i.test(l.leaveCode || '') || l.leaveCode === 'MAT' || l.leaveCode === 'M')
+        )
+        .map((l) => l.id)
+    );
+    if (matIds.size > 0) {
+      this.markLeavesDeleted(Array.from(matIds));
+      const remaining = allLeaves.filter((l) => !matIds.has(l.id));
+      this.saveGlobalLeavesList(remaining);
+      this.snapshot.config = {
+        ...this.snapshot.config,
+        staffLeaves: remaining,
+      };
+    }
+
     const updated: StaffEntity = {
       ...staff,
       obsPortrait: '',
       maternityLeave: undefined,
+      leaves: (staff.leaves || []).filter((l) => !matIds.has(l.id)),
       dailyActivity: nextActivity,
     };
 
@@ -2041,12 +2300,13 @@ export class ObjectBoxLocalStore {
     repeatCycleAcrossMonth = true,
     targetMonthName?: string
   ): void {
+    const leaveTypes = this.snapshot.config.leaveTypes;
     const nextStaff = this.snapshot.staffBox.map((staff) => {
       if (staff.category !== 'paramedical_guard' || !staff.teamGroup) {
         return staff;
       }
 
-      // If staff has active maternity leave, preserve maternity leave days
+      // Préserver tous les congés actifs (maternité + C/CA/CM/MAT/REC/etc.)
       const matSpan = getStaffMaternitySpan(staff, this.snapshot.config.daysColumns);
 
       const isBouaziz = staff.fullName.toLowerCase().includes('bouaziz');
@@ -2064,9 +2324,18 @@ export class ObjectBoxLocalStore {
       const start = periodRange ? periodRange.startDay : 1;
       const end = periodRange ? periodRange.endDay : daysInMonth;
 
+      const isProtectedLeaveDay = (d: number): boolean => {
+        if (matSpan && d >= matSpan.startDay && d <= matSpan.endDay) return true;
+        return isLeaveShiftValue(staff.dailyActivity?.[d], leaveTypes);
+      };
+
       for (let d = start; d <= end; d++) {
         if (matSpan && d >= matSpan.startDay && d <= matSpan.endDay) {
           newActivity[d] = matSpan.label || 'Congé de Maternité';
+          continue;
+        }
+        if (isLeaveShiftValue(staff.dailyActivity?.[d], leaveTypes)) {
+          newActivity[d] = staff.dailyActivity[d];
           continue;
         }
         if (teamActivity[d]) {
@@ -2083,20 +2352,20 @@ export class ObjectBoxLocalStore {
 
           if (periodRange) {
             if (dayNum >= periodRange.startDay && dayNum <= periodRange.endDay) {
-              if (!matSpan || dayNum < matSpan.startDay || dayNum > matSpan.endDay) {
+              if (!isProtectedLeaveDay(dayNum)) {
                 newActivity[dayNum] = shift;
               }
             }
           } else if (repeatCycleAcrossMonth && dayNum <= 10) {
             // Répète sur l'ensemble des cycles de 10 jours du mois (d, d+10, d+20, d+30) pour le PDF
             for (let d = dayNum; d <= daysInMonth; d += 10) {
-              if (!matSpan || d < matSpan.startDay || d > matSpan.endDay) {
+              if (!isProtectedLeaveDay(d)) {
                 newActivity[d] = shift;
               }
             }
           } else {
             if (dayNum <= daysInMonth) {
-              if (!matSpan || dayNum < matSpan.startDay || dayNum > matSpan.endDay) {
+              if (!isProtectedLeaveDay(dayNum)) {
                 newActivity[dayNum] = shift;
               }
             }
@@ -2120,31 +2389,123 @@ export class ObjectBoxLocalStore {
       updatedConfig.guardMonthName = targetMonthName;
     }
 
-    this.snapshot.config = updatedConfig;
-    this.snapshot.staffBox = nextStaff;
+    // Réappliquer systématiquement tous les congés persistés sur le mois après réorganisation de rotation
+    const withLeaves = applyPersistedLeavesToSnapshot(
+      {
+        ...this.snapshot,
+        config: updatedConfig,
+        staffBox: nextStaff,
+      },
+      this.getAllStaffLeaves(),
+      this.getDeletedLeaveIds()
+    );
+
+    this.snapshot = withLeaves;
     this.notify();
   }
 
-  /**
-   * Récupère tous les congés enregistrés dans l'application (synchronisés entre la config et le stockage global)
-   */
-  getAllStaffLeaves(): StaffLeaveRecord[] {
-    const configLeaves = this.snapshot.config.staffLeaves || [];
+  private getDeletedLeaveIds(): Set<string> {
     try {
-      const raw = localStorage.getItem('eh_ain_el_turck_global_leaves_v1');
+      const raw = localStorage.getItem('eh_ain_el_turck_deleted_leaves_v1');
       if (raw) {
-        const stored = JSON.parse(raw) as StaffLeaveRecord[];
-        if (Array.isArray(stored)) {
-          const map = new Map<string, StaffLeaveRecord>();
-          for (const l of stored) map.set(l.id, l);
-          for (const l of configLeaves) map.set(l.id, l);
-          return Array.from(map.values());
-        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed);
       }
     } catch {
       // ignore
     }
-    return configLeaves;
+    return new Set();
+  }
+
+  private markLeavesDeleted(ids: string[]): void {
+    if (ids.length === 0) return;
+    const current = this.getDeletedLeaveIds();
+    ids.forEach((id) => current.add(id));
+    try {
+      localStorage.setItem('eh_ain_el_turck_deleted_leaves_v1', JSON.stringify(Array.from(current)));
+    } catch {
+      // ignore
+    }
+  }
+
+  private unmarkLeaveDeleted(id: string): void {
+    const current = this.getDeletedLeaveIds();
+    if (current.delete(id)) {
+      try {
+        localStorage.setItem('eh_ain_el_turck_deleted_leaves_v1', JSON.stringify(Array.from(current)));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private saveGlobalLeavesList(leaves: StaffLeaveRecord[]): void {
+    try {
+      localStorage.setItem('eh_ain_el_turck_global_leaves_v1', JSON.stringify(leaves));
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Récupère tous les congés enregistrés dans l'application (config, stockage global, fiches agents et historique multi-mois)
+   */
+  getAllStaffLeaves(): StaffLeaveRecord[] {
+    const deletedIds = this.getDeletedLeaveIds();
+    const collected: StaffLeaveRecord[] = [];
+
+    try {
+      const raw = localStorage.getItem('eh_ain_el_turck_global_leaves_v1');
+      if (raw) {
+        const stored = JSON.parse(raw) as StaffLeaveRecord[];
+        if (Array.isArray(stored)) collected.push(...stored);
+      }
+    } catch {
+      // ignore
+    }
+
+    if (Array.isArray(this.snapshot.config.staffLeaves)) {
+      collected.push(...this.snapshot.config.staffLeaves);
+    }
+
+    for (const s of this.snapshot.staffBox || []) {
+      if (Array.isArray(s.leaves)) collected.push(...s.leaves);
+    }
+
+    for (const h of this.getMonthHistory()) {
+      if (Array.isArray(h.config?.staffLeaves)) {
+        collected.push(...h.config.staffLeaves);
+      }
+      for (const s of h.staffBox || []) {
+        if (Array.isArray(s.leaves)) collected.push(...s.leaves);
+      }
+    }
+
+    return deduplicateLeaveRecords(collected, deletedIds);
+  }
+
+  /**
+   * Fusionne des congés externes (ex: récupérés depuis Supabase ou d'autres snapshots)
+   * et les applique immédiatement au mois actif.
+   */
+  mergeExternalStaffLeaves(externalLeaves: StaffLeaveRecord[]): void {
+    if (!Array.isArray(externalLeaves) || externalLeaves.length === 0) return;
+    const deletedIds = this.getDeletedLeaveIds();
+    const merged = deduplicateLeaveRecords([...this.getAllStaffLeaves(), ...externalLeaves], deletedIds);
+    this.saveGlobalLeavesList(merged);
+    this.snapshot = applyPersistedLeavesToSnapshot(this.snapshot, merged, deletedIds);
+    this.notify();
+  }
+
+  /**
+   * Réapplique tous les congés persistés sur le mois actuellement affiché.
+   */
+  applyPersistedLeavesToActiveMonth(): void {
+    const deletedIds = this.getDeletedLeaveIds();
+    const allLeaves = this.getAllStaffLeaves();
+    this.snapshot = applyPersistedLeavesToSnapshot(this.snapshot, allLeaves, deletedIds);
+    this.persistAsync(this.snapshot);
+    this.notify();
   }
 
   /**
@@ -2153,7 +2514,9 @@ export class ObjectBoxLocalStore {
   getStaffLeaves(staffId?: number): StaffLeaveRecord[] {
     const all = this.getAllStaffLeaves();
     if (typeof staffId === 'number') {
-      return all.filter((l) => l.staffId === staffId);
+      const target = this.snapshot.staffBox.find((s) => s.id === staffId);
+      const targetKey = normalizeStaffKey(target?.fullName);
+      return all.filter((l) => l.staffId === staffId || (targetKey && l.staffName && normalizeStaffKey(l.staffName) === targetKey));
     }
     return all;
   }
@@ -2169,6 +2532,7 @@ export class ObjectBoxLocalStore {
       id,
       createdAt: new Date().toISOString(),
     };
+    this.unmarkLeaveDeleted(id);
 
     const currentLeaves = this.getAllStaffLeaves();
     const existingIdx = currentLeaves.findIndex(
@@ -2182,56 +2546,19 @@ export class ObjectBoxLocalStore {
       nextLeaves = [record, ...currentLeaves];
     }
 
-    try {
-      localStorage.setItem('eh_ain_el_turck_global_leaves_v1', JSON.stringify(nextLeaves));
-    } catch {
-      // ignore
-    }
+    this.saveGlobalLeavesList(nextLeaves);
 
-    this.snapshot.config = {
-      ...this.snapshot.config,
-      staffLeaves: nextLeaves,
-    };
-
-    // Si ce congé chevauche le mois actuellement affiché dans l'application, l'appliquer immédiatement
-    const currentMonth = parseCurrentMonthYear(this.snapshot.config.guardMonthName);
-    const overlap = calculateMonthDateOverlap(record.startDate, record.endDate, currentMonth.year, currentMonth.monthIndex);
-    if (overlap) {
-      this.snapshot.staffBox = this.snapshot.staffBox.map((staff) => {
-        if (staff.id !== record.staffId) return staff;
-        const newDaily = { ...staff.dailyActivity };
-        for (let d = overlap.startDay; d <= overlap.endDay; d++) {
-          newDaily[d] = record.leaveCode;
-        }
-
-        let maternityConfig = staff.maternityLeave;
-        if (
-          record.isMergedSpan ||
-          /maternité|maternite/i.test(record.leaveLabel) ||
-          record.leaveCode === 'MAT' ||
-          record.leaveCode === 'M'
-        ) {
-          maternityConfig = {
-            startDay: overlap.startDay,
-            endDay: overlap.endDay,
-            label: record.leaveLabel || record.leaveCode,
-            datesText: record.datesText,
-          };
-        }
-
-        let obsPortrait = staff.obsPortrait;
-        if (record.datesText) {
-          obsPortrait = `${record.leaveLabel || record.leaveCode}. ${record.datesText}`;
-        }
-
-        return {
-          ...staff,
-          dailyActivity: newDaily,
-          maternityLeave: maternityConfig,
-          obsPortrait,
-        };
-      });
-    }
+    this.snapshot = applyPersistedLeavesToSnapshot(
+      {
+        ...this.snapshot,
+        config: {
+          ...this.snapshot.config,
+          staffLeaves: nextLeaves,
+        },
+      },
+      nextLeaves,
+      this.getDeletedLeaveIds()
+    );
 
     this.persistAsync(this.snapshot);
     this.notify();
@@ -2246,16 +2573,21 @@ export class ObjectBoxLocalStore {
     const target = currentLeaves.find((l) => l.id === leaveId);
     if (!target) return false;
 
+    this.markLeavesDeleted([leaveId]);
     const nextLeaves = currentLeaves.filter((l) => l.id !== leaveId);
-    try {
-      localStorage.setItem('eh_ain_el_turck_global_leaves_v1', JSON.stringify(nextLeaves));
-    } catch {
-      // ignore
-    }
+    this.saveGlobalLeavesList(nextLeaves);
 
-    this.snapshot.config = {
-      ...this.snapshot.config,
-      staffLeaves: nextLeaves,
+    this.snapshot = {
+      ...this.snapshot,
+      config: {
+        ...this.snapshot.config,
+        staffLeaves: nextLeaves,
+      },
+      staffBox: this.snapshot.staffBox.map((s) =>
+        Array.isArray(s.leaves)
+          ? { ...s, leaves: s.leaves.filter((l) => l.id !== leaveId) }
+          : s
+      ),
     };
 
     const currentMonth = parseCurrentMonthYear(this.snapshot.config.guardMonthName);
@@ -2560,6 +2892,12 @@ export class ObjectBoxLocalStore {
       const res = this.openOrCreateMonth(currentCal.year, currentCal.monthIndex, false);
       return { switched: true, monthName: res.monthName };
     }
+    this.snapshot = applyPersistedLeavesToSnapshot(
+      this.snapshot,
+      this.getAllStaffLeaves(),
+      this.getDeletedLeaveIds()
+    );
+    this.persistAsync(this.snapshot);
     return {
       switched: false,
       monthName: this.snapshot.config?.guardMonthName || currentCal.monthLabel,
@@ -2634,12 +2972,17 @@ export class ObjectBoxLocalStore {
   loadMonthFromHistory(id: string): boolean {
     const item = this.getMonthHistory().find((h) => h.id === id);
     if (!item) return false;
-    this.snapshot = {
+    const rawSnap: ObjectBoxDatabaseSnapshot = {
       version: 7,
       updatedAt: new Date().toISOString(),
       config: JSON.parse(JSON.stringify(item.config)),
       staffBox: JSON.parse(JSON.stringify(item.staffBox)),
     };
+    this.snapshot = applyPersistedLeavesToSnapshot(
+      rawSnap,
+      this.getAllStaffLeaves(),
+      this.getDeletedLeaveIds()
+    );
     this.persistAsync(this.snapshot);
     this.notify();
     return true;
@@ -2780,48 +3123,17 @@ export class ObjectBoxLocalStore {
     });
 
     // Applique automatiquement tous les congés enregistrés qui chevauchent ce nouveau mois
-    // (ex: congé posé du 23 octobre au 22 novembre apparaîtra du 1er au 22 novembre dans le planning de Novembre)
     const allLeaves = this.getAllStaffLeaves();
-    for (const leave of allLeaves) {
-      const overlap = calculateMonthDateOverlap(leave.startDate, leave.endDate, year, monthIndex);
-      if (overlap) {
-        const sIdx = nextStaff.findIndex((s) => s.id === leave.staffId);
-        if (sIdx !== -1) {
-          const currentStaff = { ...nextStaff[sIdx] };
-          const updatedDaily = { ...currentStaff.dailyActivity };
-          for (let d = overlap.startDay; d <= overlap.endDay; d++) {
-            updatedDaily[d] = leave.leaveCode;
-          }
-          currentStaff.dailyActivity = updatedDaily;
-
-          if (
-            leave.isMergedSpan ||
-            /maternité|maternite/i.test(leave.leaveLabel) ||
-            leave.leaveCode === 'MAT' ||
-            leave.leaveCode === 'M'
-          ) {
-            currentStaff.maternityLeave = {
-              startDay: overlap.startDay,
-              endDay: overlap.endDay,
-              label: leave.leaveLabel || leave.leaveCode,
-              datesText: leave.datesText,
-            };
-          }
-
-          if (leave.datesText) {
-            currentStaff.obsPortrait = `${leave.leaveLabel || leave.leaveCode}. ${leave.datesText}`;
-          }
-          nextStaff[sIdx] = currentStaff;
-        }
-      }
-    }
-
-    this.snapshot = {
-      ...this.snapshot,
-      updatedAt: new Date().toISOString(),
-      config: updatedConfig,
-      staffBox: nextStaff,
-    };
+    this.snapshot = applyPersistedLeavesToSnapshot(
+      {
+        ...this.snapshot,
+        updatedAt: new Date().toISOString(),
+        config: updatedConfig,
+        staffBox: nextStaff,
+      },
+      allLeaves,
+      this.getDeletedLeaveIds()
+    );
     this.persistAsync(this.snapshot);
     this.saveCurrentToHistory(`${monthName}${modifSuffix}`, isModificatif);
     this.notify();
@@ -2831,11 +3143,26 @@ export class ObjectBoxLocalStore {
     try {
       const parsed = JSON.parse(jsonString) as ObjectBoxDatabaseSnapshot;
       if (parsed && parsed.config && Array.isArray(parsed.staffBox)) {
-        this.snapshot = {
-          ...parsed,
-          version: parsed.version || 7,
-          updatedAt: new Date().toISOString(),
-        };
+        const deletedIds = this.getDeletedLeaveIds();
+        const combinedLeaves = deduplicateLeaveRecords(
+          [
+            ...this.getAllStaffLeaves(),
+            ...(parsed.config.staffLeaves || []),
+            ...parsed.staffBox.flatMap((s) => (Array.isArray(s.leaves) ? s.leaves : [])),
+          ],
+          deletedIds
+        );
+        this.saveGlobalLeavesList(combinedLeaves);
+
+        this.snapshot = applyPersistedLeavesToSnapshot(
+          {
+            ...parsed,
+            version: parsed.version || 7,
+            updatedAt: new Date().toISOString(),
+          },
+          combinedLeaves,
+          deletedIds
+        );
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(this.snapshot));
         } catch {
